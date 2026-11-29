@@ -293,7 +293,8 @@ test('disabled config, disabled profile and exhausted chain are rejected', async
   const empty = setup([[text('x'), ok()]], { chain: [] })
   await assert.rejects(collect(run(empty)), (error) => error.code === 'NO_HEALTHY_ROUTE')
 
-  const cooling = setup([[text('x'), ok()]])
+  // Probing is the default now, so the hard failure is opt-in.
+  const cooling = setup([[text('x'), ok()]], { policy: { cooldownMs: 60_000, probeWhenCooled: false } })
   cooling.state.suppress('a/m1', 60_000, NOW)
   cooling.state.suppress('b/m2', 60_000, NOW)
   await assert.rejects(collect(run(cooling)), (error) => {
@@ -301,4 +302,44 @@ test('disabled config, disabled profile and exhausted chain are rejected', async
     assert.ok(error.providerRetryAfterMs > 0)
     return true
   })
+})
+
+test('a provider storm keeps probing instead of failing the virtual model', async () => {
+  const walk = setup([[fail('QUOTA', 429)], [text('served'), ok()]])
+  walk.state.suppress('a/m1', 60_000, NOW)
+  walk.state.suppress('b/m2', 30_000, NOW)
+
+  const chunks = await collect(run(walk))
+  // The route that recovers soonest is probed first; the next one still counts.
+  assert.equal(walk.attempts.length, 2)
+  assert.equal(walk.attempts[0].provider, 'b')
+  assert.equal(walk.attempts[1].provider, 'a')
+  // A success clears the cooldown that was holding the route back.
+  assert.equal(walk.state.coolingUntil('a/m1'), 0)
+  assert.deepEqual(chunks.at(-1), { type: 'finish', reason: { kind: 'stop' } })
+})
+
+test('when the healthy routes fail, the step falls through to the cooling ones', async () => {
+  const walk = setup([[fail('QUOTA', 429)], [text('recovered'), ok()]])
+  walk.state.suppress('b/m2', 60_000, NOW)
+
+  const chunks = await collect(run(walk))
+  assert.equal(walk.attempts.length, 2)
+  assert.equal(walk.attempts[0].provider, 'a')
+  assert.equal(walk.attempts[1].provider, 'b')
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+})
+
+test('escalated cooldowns stop at maxCooldownMs', async () => {
+  const walk = setup(
+    [[fail('QUOTA', 429)], [fail('QUOTA', 429)], [fail('QUOTA', 429)]],
+    {
+      chain: [{ provider: 'a', model: 'm1' }],
+      policy: { cooldownMs: 60_000, maxCooldownMs: 90_000, recovery: 'half-open', probeWhenCooled: true },
+    },
+  )
+  for (let step = 0; step < 3; step += 1) await collect(run(walk))
+  const remaining = walk.state.coolingUntil('a/m1') - NOW
+  assert.ok(remaining <= 90_000, `cooldown must respect the cap, got ${remaining}`)
+  assert.ok(remaining >= 60_000, `cooldown must still be applied, got ${remaining}`)
 })

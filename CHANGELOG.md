@@ -4,6 +4,19 @@ Notable changes to `dsh-autorouter`. The shape follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses semantic versioning.
 Every version below was a working bundle: the suite passes on each tagged commit.
 
+## 0.4.1
+
+- a provider storm no longer disables the virtual model. When every route is cooling, the step keeps
+  going by probing those routes, soonest recovery first, instead of failing with `NO_HEALTHY_ROUTE`
+  until the first cooldown expires. A successful probe clears that route's cooldown, so the workflow
+  resumes as soon as any upstream answers. `policy.probeWhenCooled` (default `true`) restores the old
+  hard failure when switched off.
+- escalated cooldowns stop at `policy.maxCooldownMs` (`15` minutes by default, `0` = no cap). A
+  half-open profile used to multiply the base cooldown up to 16×, which turned one bad streak into
+  an outage longer than the storm. An explicit upstream `Retry-After` still wins over the cap.
+- the settings page gained the two matching controls (max cooldown in minutes, the probe toggle), and
+  both READMEs explain what happens when every provider fails at once.
+
 ## 0.4.0
 
 - a failure that arrives **after** output was committed now cools its route, clears the session pin

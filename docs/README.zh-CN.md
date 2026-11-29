@@ -4,7 +4,7 @@
 
 **一个 DSH 插件：把你已经登记过的 provider 与 model 收成一个 provider，后面挂一条回退链。**
 
-**版本 0.3.0** · **更新于 2026-11-26**
+**版本 0.4.1** · **更新于 2026-11-30**
 
 <p align="center"><a href="../README.md">English</a> · <strong>简体中文</strong></p>
 
@@ -62,7 +62,7 @@ AutoRouter 以 DSH bundle 发行，npm 包名 `dsh-autorouter`。
 ### 从 DSH 插件页安装
 
 1. 打开 **设置 → 插件**，点 **添加**。
-2. 粘贴安装说明：npm 包用 `dsh-autorouter@0.3.0`，钉住源码用 `github:ZhanRuiXin/dsh-autorouter#v0.3.0`，本地检出用 `link:/absolute/path/to/dsh-autorouter`。
+2. 粘贴安装说明：npm 包用 `dsh-autorouter@0.4.1`，钉住源码用 `github:ZhanRuiXin/dsh-autorouter#v0.4.1`，本地检出用 `link:/absolute/path/to/dsh-autorouter`。
 3. **重启 DSH。** 宿主侧在启动时注册适配器与 HTTP 路由，客户端侧随页面加载。
 4. 打开 **设置 → AutoRouter**，新建档位，把你要的路由加进链。
 
@@ -75,7 +75,7 @@ dsh plugin add dsh-autorouter@0.2.1
 钉住源码而不是 registry：
 
 ```text
-dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.2.1
+dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.1
 ```
 
 > 这是 profile 级 bundle：装进一个 profile 不会在另一个里启用，设置页也只出现在启用了这一行的 profile 里。
@@ -86,7 +86,7 @@ dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.2.1
 
 1. **+ 新建档位** —— 档位 id 就是模型 id（`auto` → `AutoRouter / auto`）。
 2. **添加路由** —— 从已登记的 provider 与模型里挑。要几条就加几条，卡片里的顺序就是尝试顺序。
-3. **保存**。头部版本行应显示 `host v0.3.0`；如果显示宿主没有报告版本，说明 DSH 还在跑旧进程。
+3. **保存**。头部版本行应显示 `host v0.4.1`；如果显示宿主没有报告版本，说明 DSH 还在跑旧进程。
 4. 在实时状态页点 **试一次**：它通过 `autorouter/<档位>` 真发一条极小请求，返回命中的路由、耗时与文本。
 5. 在模型选择器里选 `AutoRouter / <档位>`，或把 `agent-default-model` 指到 `{ "provider": "autorouter", "model": "auto" }`。
 
@@ -101,7 +101,7 @@ AutoRouter / auto
 
 ## 请求怎么被路由
 
-候选顺序是 `链顺序 → 可用性 → 命中的时段 → 粘性钉住`。可用性会剔除正在冷却的路由；时段重排剩下的；粘性命中时，把上次服务这个会话的路由提到最前。
+候选顺序是 `链顺序 → 可用性 → 命中的时段 → 粘性钉住`。可用性把正在冷却的路由排到健康路由之后；时段重排健康的那几条；粘性命中时，把上次服务这个会话的路由提到最前。冷却中的路由不会被丢掉：只有当这一步里所有健康路由都失败之后，才会去试它们。
 
 适配器一旦产出 `block-start`、文本、思考或工具调用增量，这次尝试就算提交。提交之前，带触发码（`AUTH`、`QUOTA`、`RATE_LIMIT`、`NETWORK` 以及触发列表里的状态码）的终态失败会切到下一条。提交之后，失败按上游原样转发：半截的回答绝不会在另一个 provider 上悄悄重来。
 
@@ -109,7 +109,9 @@ AutoRouter / auto
 
 连上了却一直不说的话，由同一套机制兜底：把 `attemptIdleMs` 设成非 0 后，尝试若在这段时间里一个 chunk 都没收到就会被中止，按 `NETWORK` 处理——还没产出内容就换下一条，已经产出内容就报错并记账。
 
-失败会被记账并进入冷却（`cooldownMs`，默认 5 分钟，可加抖动）。`honorRetryAfter` 打开时尊重上游的 `Retry-After`；`failureWindowMs` 内反复失败会按 `backoffMaxMs` 封顶指数退避。冷却中的路由是被跳过而不是被删除，会自己回来；**实时状态** 页列出每一条，并能单独清掉。
+失败会被记账并进入冷却（`cooldownMs`，默认 5 分钟，可加抖动）。`honorRetryAfter` 打开时尊重上游的 `Retry-After`；`failureWindowMs` 内反复失败会按 `backoffMaxMs` 封顶指数退避。冷却是个提示而不是锁：只要还有更健康的选择就先跳过它，它也会自己回来；**实时状态** 页列出每一条，并能单独清掉。升级后的冷却最多到 `maxCooldownMs`（默认 15 分钟，`0` 表示不设上限），所以一段连续失败不会变成一小时的停摆。
+
+当**全部**路由都在冷却时——也就是一场供应商抖动——这一步不再以「没有健康路由」直接失败。冷却中的路由会作为最后的试探按恢复时间从近到远排在后面，谁先恢复就由谁服务这一步。没有这条，糟糕的一分钟就会让整个虚拟模型在整个冷静期里下线、把对话掐断；有了它，工作流会持续重试，任何一家上游恢复应答就立刻接上。试探成功会清掉那条路由的冷却。把 `probeWhenCooled` 设成 `false` 就回到原来的硬失败。
 
 `maxSwitches` 是保险丝而不是目标：一步之内切换到这个数就停下，报最后一次失败，而不是无限循环。
 
@@ -177,6 +179,8 @@ deepseek-offpeak   00:30–08:30、22:00–23:30   先走 deepseek-account/*，�
 | `profiles[].chain[]` | 配置 | 有序路由；`provider` + `model` 必须存在于宿主。`cooldownMs` 与 `effortMap` 按路由设置 |
 | `profiles[].policy.maxSwitches` | 配置 | 一步之内的切换上限，到点停下而不是循环 |
 | `policy.cooldownMs` / `cooldownJitterRatio` | 配置 | 记账后的冷却，以及可选的抖动，避免多条路由同时回来 |
+| `policy.maxCooldownMs` | 配置 | 升级后冷却的上限；`0` 表示不设上限 |
+| `policy.probeWhenCooled` | 配置 | 没有健康路由时改试冷却中的路由（恢复时间近的先试），而不是让这一步直接失败 |
 | `policy.sticky` / `stickinessTtlMs` | 配置 | 会话粘性与钉住的有效期，过期后重新选路 |
 | `policy.triggerCodes` / `triggerStatuses` | 配置 | 什么算「切下一条」；其余原样转发 |
 | `policy.honorRetryAfter` / `retryOnNetwork` | 配置 | 上游 `Retry-After`，以及传输失败是否可重试 |
@@ -230,6 +234,10 @@ deepseek-offpeak   00:30–08:30、22:00–23:30   先走 deepseek-account/*，�
 ### 某条路由一直在冷却
 
 冷却是按路由、按进程的。**实时状态** 页显示剩余时间并能单独清掉；重启会清空全部。它不持久化，所以升级或重启不会继承一个陈旧的冷却。
+
+### 所有供应商同时抖动，模型就不说话了
+
+`0.4.1` 之前是这个行为：一场抖动把所有路由都打进冷却，下一步在整个冷静期里都以 `NO_HEALTHY_ROUTE` 失败。现在这一步会落到冷却中的路由上，先试探最快恢复的那条，升级后的冷却也由 `maxCooldownMs` 封顶。如果你确实想要回原来的硬失败，把 `probeWhenCooled` 设成 `false`；如果只是某一条路由卡住，在**实时状态** 页单独清掉它的冷却。
 
 ## 已知限制
 

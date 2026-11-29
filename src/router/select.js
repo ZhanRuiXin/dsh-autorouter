@@ -25,12 +25,21 @@ export function usability(entry, state, policy, now) {
 /**
  * Build the attempt order for one virtual call.
  *
+ * Routes inside a cooldown are normally skipped. That is right while a healthy
+ * route exists, but when every route is cooling the walk could only fail the
+ * whole step, and a provider storm would take the virtual model offline for the
+ * entire cooldown. So cooling routes are appended as last-resort probes,
+ * soonest recovery first: the step keeps retrying and the first route that
+ * recovered serves it. `policy.probeWhenCooled = false` restores the old
+ * behaviour.
+ *
  * @returns {{
  *   candidates: object[],
  *   blocked: Array<{entry: object, reason: string, until?: number}>,
  *   window: object | undefined,
  *   sticky: boolean,
  *   order: string[],
+ *   usable: number,
  * }}
  */
 export function orderCandidates({ profile, state, now = Date.now(), sessionId }) {
@@ -38,12 +47,12 @@ export function orderCandidates({ profile, state, now = Date.now(), sessionId })
   const configured = enabledEntries(profile).filter(isEntryEligible)
   const window = activeTimeWindow(policy, now)
 
-  const candidates = []
+  const usableEntries = []
   const blocked = []
   for (const entry of configured) {
     const verdict = usability(entry, state, policy, now)
     if (verdict.usable) {
-      candidates.push(entry)
+      usableEntries.push(entry)
     } else {
       blocked.push({ entry, reason: verdict.reason, until: verdict.until })
     }
@@ -51,9 +60,13 @@ export function orderCandidates({ profile, state, now = Date.now(), sessionId })
 
   let sticky = false
   let pinnedKey
-  if (policy.sticky === true && candidates.length > 1) {
+  if (policy.sticky === true && usableEntries.length > 1) {
     const pin = state.session(sessionId, now, policy.stickinessTtlMs)
-    if (pin !== undefined && pin.profileId === profile.id && candidates.some((entry) => entryKey(entry) === pin.key)) {
+    if (
+      pin !== undefined &&
+      pin.profileId === profile.id &&
+      usableEntries.some((entry) => entryKey(entry) === pin.key)
+    ) {
       pinnedKey = pin.key
       sticky = true
     }
@@ -62,7 +75,7 @@ export function orderCandidates({ profile, state, now = Date.now(), sessionId })
   // Chain order is the baseline. A time window is a routing seed, not a
   // filter: it moves the named routes to the front and keeps everything else
   // in its original relative order behind them.
-  let ordered = candidates
+  let ordered = usableEntries
   if (window !== undefined) ordered = applyTimeWindow(ordered, window)
 
   // Stickiness wins over the window: the pinned route goes first so the prompt
@@ -77,12 +90,26 @@ export function orderCandidates({ profile, state, now = Date.now(), sessionId })
     }
   }
 
+  // A route that failed recently is not necessarily a route that is still
+  // broken: its cooldown is a hint, not a lock. Only cooling entries qualify —
+  // an entry that is invalid or switched off cannot be attempted at all.
+  const probes =
+    policy.probeWhenCooled === false
+      ? []
+      : blocked
+          .filter((item) => item.reason === 'cooldown')
+          .sort((left, right) => (left.until ?? 0) - (right.until ?? 0))
+          .map((item) => item.entry)
+
+  const candidates = [...ordered, ...probes]
+
   return {
-    candidates: ordered,
+    candidates,
     blocked,
     window,
     sticky,
-    order: ordered.map(entryKey),
+    order: candidates.map(entryKey),
+    usable: ordered.length,
   }
 }
 
@@ -102,6 +129,7 @@ export function describeOrder(selection) {
     window: selection.window?.label,
     sticky: selection.sticky,
     candidates: selection.order,
+    probes: Math.max(0, selection.candidates.length - selection.usable),
     blocked: selection.blocked.map((item) => `${entryKey(item.entry)} (${item.reason})`),
   }
 }

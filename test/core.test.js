@@ -227,14 +227,35 @@ test('orderCandidates keeps chain order and treats a time window as a reorder', 
   assert.deepEqual(ordered.candidates.map((entry) => entry.provider), ['b', 'a'])
 })
 
-test('orderCandidates excludes cooling routes', () => {
+test('orderCandidates keeps cooling routes out of the primary order and appends them as probes', () => {
   const state = new RouterState({ now: () => NOW })
   const profile = selectFixture()
 
   state.suppress('a/m', 60_000, NOW)
   const cooling = orderCandidates({ profile, state, now: NOW })
-  assert.deepEqual(cooling.order, ['b/n'])
+  assert.equal(cooling.usable, 1)
+  assert.deepEqual(cooling.order, ['b/n', 'a/m'])
   assert.equal(cooling.blocked[0].reason, 'cooldown')
+})
+
+test('with every route cooling, probes follow the soonest recovery', () => {
+  const state = new RouterState({ now: () => NOW })
+  const profile = selectFixture()
+  state.suppress('a/m', 60_000, NOW)
+  state.suppress('b/n', 10_000, NOW)
+  const selection = orderCandidates({ profile, state, now: NOW })
+  assert.equal(selection.usable, 0)
+  assert.deepEqual(selection.order, ['b/n', 'a/m'])
+  assert.equal(selection.blocked.length, 2)
+})
+
+test('probeWhenCooled can switch the fallback off', () => {
+  const state = new RouterState({ now: () => NOW })
+  const profile = selectFixture()
+  profile.policy.probeWhenCooled = false
+  state.suppress('a/m', 60_000, NOW)
+  state.suppress('b/n', 60_000, NOW)
+  assert.deepEqual(orderCandidates({ profile, state, now: NOW }).order, [])
 })
 
 test('sticky sessions win over the chain order', () => {

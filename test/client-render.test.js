@@ -556,6 +556,13 @@ test('the status tab owns the live route table', () => {
   assert.ok(text(tree).includes('abcdef12'), 'the sticky session is listed')
 })
 
+test('the policy panel exposes the cooldown cap and the storm probe', () => {
+  const setupResult = setup()
+  const { tree } = renderPage(setupResult)
+  assert.ok(text(tree).includes('maxCooldown'), 'an escalated cooldown can be capped')
+  assert.ok(text(tree).includes('probeWhenCooled'), 'a storm keeps probing by default')
+})
+
 test('collapsed cards keep their head and drop the body', () => {
   const setupResult = setup()
   const { tree } = renderPage(setupResult, { tab: 'status', collapsed: ['status'] })

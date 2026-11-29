@@ -4,7 +4,7 @@
 
 **A DSH plugin that makes every provider and model you already registered look like one provider, with a fallback chain behind it.**
 
-**Version 0.3.0** · **Updated 2026-11-26**
+**Version 0.4.1** · **Updated 2026-11-30**
 
 <p align="center"><strong>English</strong> · <a href="docs/README.zh-CN.md">简体中文</a></p>
 
@@ -62,7 +62,7 @@ AutoRouter ships as a DSH bundle and is published on npm as `dsh-autorouter`.
 ### Install from the DSH plugins page
 
 1. Open **Settings → Plugins** and click **Add**.
-2. Paste the install spec: `dsh-autorouter@0.3.0` for the npm package, `github:ZhanRuiXin/dsh-autorouter#v0.3.0` to pin the source, or `link:/absolute/path/to/dsh-autorouter` for a local checkout.
+2. Paste the install spec: `dsh-autorouter@0.4.1` for the npm package, `github:ZhanRuiXin/dsh-autorouter#v0.4.1` to pin the source, or `link:/absolute/path/to/dsh-autorouter` for a local checkout.
 3. **Restart DSH.** The host half registers the adapter and the HTTP routes at startup; the client half loads with the page.
 4. Open **Settings → AutoRouter**, create a profile, and add the routes you want in the chain.
 
@@ -75,7 +75,7 @@ dsh plugin add dsh-autorouter@0.2.1
 To pin the source instead of the registry:
 
 ```text
-dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.2.1
+dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.1
 ```
 
 > The bundle is profile-level: installing it in one profile does not enable it in another, and the settings page appears only in the profile where the row is enabled.
@@ -86,7 +86,7 @@ A fresh install ships **no route plan** on purpose: nothing is routed until you 
 
 1. **+ New profile** — the profile id becomes the model id (`auto` → `AutoRouter / auto`).
 2. **Add route** — pick a provider and a model from the registered ones. Repeat for each route; the order in the card is the order they are tried.
-3. **Save**. The header version line should read `host v0.3.0`; if it says the host has not reported a version, DSH is still running the old process.
+3. **Save**. The header version line should read `host v0.4.1`; if it says the host has not reported a version, DSH is still running the old process.
 4. **Try once** on the status tab. It sends one real minimal request through `autorouter/<profile>` and reports the route that served it, the elapsed time and the text.
 5. Pick `AutoRouter / <profile>` in the model picker, or point `agent-default-model` at `{ "provider": "autorouter", "model": "auto" }`.
 
@@ -101,7 +101,7 @@ AutoRouter / auto
 
 ## How a request is routed
 
-Candidate selection is `chain order → usability → active time window → sticky pin`. Usability drops a route that is cooling down; the window reorders what is left; the sticky pin moves the route that served this session last to the front.
+Candidate selection is `chain order → usability → active time window → sticky pin`. Usability pushes a route that is cooling down behind the healthy ones; the window reorders the healthy ones; the sticky pin moves the route that served this session last to the front. Cooling routes are not dropped: they are attempted only after every healthy route of that step has failed.
 
 An attempt is committed the moment the adapter yields `block-start`, text, reasoning or a tool-call delta. Before that, a terminal failure with a trigger code (`AUTH`, `QUOTA`, `RATE_LIMIT`, `NETWORK`, and the HTTP statuses in the trigger list) moves to the next route. After it, the failure is forwarded exactly as the upstream reported it: a half-streamed answer is never silently restarted on another provider.
 
@@ -109,7 +109,9 @@ That rule is about the *attempt*, not the conversation. A step is one `llm.strea
 
 A provider that accepts the connection and then stops sending is handled by the same machinery: with `attemptIdleMs` set (0 = off), an attempt that receives nothing for that long is aborted, classified as `NETWORK`, and either handed to the next route (nothing emitted yet) or reported as an error and booked (output already emitted).
 
-A route that fails is booked and cools down (`cooldownMs`, `5` minutes by default, with optional jitter). Retry-After from the upstream is honoured when `honorRetryAfter` is on. Repeated failures inside `failureWindowMs` back off exponentially up to `backoffMaxMs`. A cooling route is skipped, not removed, and comes back on its own; the **live status** tab lists each one and can clear a single cooldown.
+A route that fails is booked and cools down (`cooldownMs`, `5` minutes by default, with optional jitter). Retry-After from the upstream is honoured when `honorRetryAfter` is on. Repeated failures inside `failureWindowMs` back off exponentially up to `backoffMaxMs`. A cooldown is a hint, not a lock: the route is skipped while something healthier exists, it comes back on its own, and the **live status** tab lists each one and can clear a single cooldown. Escalation stops at `maxCooldownMs` (15 minutes by default, `0` = no cap) so a bad streak cannot grow into an hour-long outage.
+
+When **every** route is cooling — a provider storm — the step does not fail with "no healthy route". The cooling routes are appended as last-resort probes, soonest recovery first, and the first route that recovered serves the step. Without that, one bad minute would take the virtual model offline for the whole cooldown and cut the conversation; with it, the workflow keeps retrying and resumes as soon as any provider answers again. A successful probe clears that route's cooldown. Set `probeWhenCooled: false` to restore the hard failure.
 
 `maxSwitches` is a fuse, not a target: the walk stops after that many switches in one step and reports the last failure instead of looping.
 
@@ -177,6 +179,8 @@ The configuration lives in the profile patch row that the bundle inserts, and th
 | `profiles[].chain[]` | config | Ordered routes; `provider` + `model` must exist in the host. `cooldownMs` and `effortMap` are per route |
 | `profiles[].policy.maxSwitches` | config | Fuse for one step; the walk stops instead of looping |
 | `policy.cooldownMs` / `cooldownJitterRatio` | config | Cooldown after a booked failure, plus optional spread so routes do not come back in lockstep |
+| `policy.maxCooldownMs` | config | Ceiling for an escalated cooldown; `0` means no cap |
+| `policy.probeWhenCooled` | config | Try cooling routes (soonest recovery first) instead of failing the step when nothing is healthy |
 | `policy.sticky` / `stickinessTtlMs` | config | Session stickiness and how long a pin survives before the route is re-chosen |
 | `policy.triggerCodes` / `triggerStatuses` | config | What counts as "switch to the next route"; anything else is forwarded |
 | `policy.honorRetryAfter` / `retryOnNetwork` | config | Upstream `Retry-After`, and whether transport failures are retryable |
@@ -230,6 +234,10 @@ Fixed in `0.1.12`: an effort the target cannot declare is dropped (or clamped) i
 ### A route stays in cooldown
 
 Cooldowns are per route and per process. The **live status** tab shows the remaining time and clears a single route; a restart clears all of them. Nothing is persisted, so an upgrade or restart does not inherit a stale cooldown.
+
+### Every provider fails at once and the model goes quiet
+
+That was the behaviour before `0.4.1`: one storm cooled every route, and the next step failed with `NO_HEALTHY_ROUTE` for the rest of the cooldown. Now the step falls through to the cooling routes, probing the one closest to recovery first, and escalation is capped by `maxCooldownMs`. If you deliberately want the old hard failure, set `probeWhenCooled: false`; if a single route is still stuck, clear its cooldown on the **live status** tab.
 
 ## Known limitations
 

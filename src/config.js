@@ -35,8 +35,15 @@ export const DEFAULT_POLICY = {
   stickinessTtlMs: 30 * 60 * 1000,
   maxSwitches: 8,
   cooldownMs: 5 * 60 * 1000,
+  /** Upper bound for an escalated cooldown. 0 means "no cap". */
+  maxCooldownMs: 15 * 60 * 1000,
   cooldownJitterRatio: 0.2,
   recovery: 'timer',
+  /**
+   * When every route is cooling, still try the ones closest to recovery
+   * instead of failing the step with NO_HEALTHY_ROUTE.
+   */
+  probeWhenCooled: true,
   triggerCodes: [...DEFAULT_TRIGGER_CODES],
   triggerStatuses: [...DEFAULT_TRIGGER_STATUSES],
   failureWindowMs: 2 * 60 * 1000,
@@ -191,8 +198,10 @@ function normalizePolicy(raw) {
     stickinessTtlMs: finiteNumber(source.stickinessTtlMs, base.stickinessTtlMs, { min: 60_000, max: 24 * 60 * 60 * 1000 }),
     maxSwitches: Math.floor(finiteNumber(source.maxSwitches, base.maxSwitches, { min: 0, max: 32 })),
     cooldownMs: finiteNumber(source.cooldownMs, base.cooldownMs, { min: 0, max: 24 * 60 * 60 * 1000 }),
+    maxCooldownMs: finiteNumber(source.maxCooldownMs, base.maxCooldownMs, { min: 0, max: 24 * 60 * 60 * 1000 }),
     cooldownJitterRatio: finiteNumber(source.cooldownJitterRatio, base.cooldownJitterRatio, { min: 0, max: 1 }),
     recovery,
+    probeWhenCooled: boolean(source.probeWhenCooled, base.probeWhenCooled),
     triggerCodes: stringList(source.triggerCodes, base.triggerCodes),
     triggerStatuses: statusList(source.triggerStatuses, base.triggerStatuses),
     failureWindowMs: finiteNumber(source.failureWindowMs, base.failureWindowMs, { min: 0, max: 24 * 60 * 60 * 1000 }),

@@ -59,6 +59,10 @@ function cooldownFor(policy, entry, streak, verdict, random) {
     const escalations = Math.min(4, Math.max(0, streak - 1))
     duration = base * 2 ** escalations
   }
+  // Escalation must not turn a storm into an hour-long outage. The cap applies
+  // before Retry-After, because an explicit upstream wait is a hard fact.
+  const cap = policy.maxCooldownMs > 0 ? policy.maxCooldownMs : Infinity
+  if (duration > cap) duration = cap
   if (verdict.retryAfterMs !== undefined && verdict.retryAfterMs > duration) duration = verdict.retryAfterMs
   const jitter = policy.cooldownJitterRatio ?? 0
   if (jitter > 0 && duration > 0) {
@@ -121,10 +125,13 @@ export async function* walkRoute(input) {
 
   const messages = restoreProvenance(options.messages, options.provider)
   const candidates = selection.candidates
+  // Everything from this index on is a cooling route attempted as a last resort.
+  const usableCount = selection.usable ?? candidates.length
   let index = 0
   let switches = 0
   let lastFailure
   let repairedKey
+  let probed = false
 
   for (;;) {
     const entry = candidates[index]
@@ -136,12 +143,22 @@ export async function* walkRoute(input) {
     }
     const key = entryKey(entry)
 
-    if (index > 0) {
+    // A usable route may have been cooled by an earlier attempt in this same
+    // step, so it is rechecked. A probe was already cooling when it was picked:
+    // its whole purpose is to find out whether it recovered.
+    if (index > 0 && index < usableCount) {
       const verdict = usability(entry, state, policy, now())
       if (!verdict.usable) {
         index += 1
         continue
       }
+    }
+
+    if (index >= usableCount && probed === false) {
+      probed = true
+      log.info?.(
+        `llm-autorouter: no healthy route left for "${profile.id}"; probing ${candidates.length - usableCount} cooling route(s)`,
+      )
     }
 
     let targetInfo
