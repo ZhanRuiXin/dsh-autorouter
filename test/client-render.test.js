@@ -561,6 +561,7 @@ test('the policy panel exposes the cooldown cap and the storm probe', () => {
   const { tree } = renderPage(setupResult)
   assert.ok(text(tree).includes('maxCooldown'), 'an escalated cooldown can be capped')
   assert.ok(text(tree).includes('probeWhenCooled'), 'a storm keeps probing by default')
+  assert.ok(text(tree).includes('chainPasses'), 'a step can be told how many chain passes it may make')
 })
 
 test('collapsed cards keep their head and drop the body', () => {

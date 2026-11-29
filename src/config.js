@@ -34,6 +34,13 @@ export const DEFAULT_POLICY = {
   sticky: true,
   stickinessTtlMs: 30 * 60 * 1000,
   maxSwitches: 8,
+  /**
+   * How many times one step may walk the whole chain. One pass is the default;
+   * raising it makes a step wait `backoffBaseMs` (doubling, capped by
+   * `backoffMaxMs`) between passes, which rides out a short provider storm
+   * instead of ending the step on it.
+   */
+  chainPasses: 1,
   cooldownMs: 5 * 60 * 1000,
   /** Upper bound for an escalated cooldown. 0 means "no cap". */
   maxCooldownMs: 15 * 60 * 1000,
@@ -197,6 +204,7 @@ function normalizePolicy(raw) {
     sticky: boolean(source.sticky, base.sticky),
     stickinessTtlMs: finiteNumber(source.stickinessTtlMs, base.stickinessTtlMs, { min: 60_000, max: 24 * 60 * 60 * 1000 }),
     maxSwitches: Math.floor(finiteNumber(source.maxSwitches, base.maxSwitches, { min: 0, max: 32 })),
+    chainPasses: Math.floor(finiteNumber(source.chainPasses, base.chainPasses, { min: 1, max: 20 })),
     cooldownMs: finiteNumber(source.cooldownMs, base.cooldownMs, { min: 0, max: 24 * 60 * 60 * 1000 }),
     maxCooldownMs: finiteNumber(source.maxCooldownMs, base.maxCooldownMs, { min: 0, max: 24 * 60 * 60 * 1000 }),
     cooldownJitterRatio: finiteNumber(source.cooldownJitterRatio, base.cooldownJitterRatio, { min: 0, max: 1 }),

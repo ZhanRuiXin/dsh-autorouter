@@ -113,7 +113,9 @@ AutoRouter / auto
 
 当**全部**路由都在冷却时——也就是一场供应商抖动——这一步不再以「没有健康路由」直接失败。冷却中的路由会作为最后的试探按恢复时间从近到远排在后面，谁先恢复就由谁服务这一步。没有这条，糟糕的一分钟就会让整个虚拟模型在整个冷静期里下线、把对话掐断；有了它，工作流会持续重试，任何一家上游恢复应答就立刻接上。试探成功会清掉那条路由的冷却。把 `probeWhenCooled` 设成 `false` 就回到原来的硬失败。
 
-`maxSwitches` 是保险丝而不是目标：一步之内切换到这个数就停下，报最后一次失败，而不是无限循环。
+一趟只把链走一遍。`chainPasses`（默认 `1`）允许这一步在等待之后再走一遍，短促的抖动因此能在同一个请求里扛过去，而不是把这一步结束掉：等待从 `backoffBaseMs` 开始翻倍、由 `backoffMaxMs` 封顶（任一为 `0` 即不等待），并且只有上一趟确实以可重试的失败收场才会再开一趟。请求级失败（上下文超限、参数不被支持）不会再走一趟——再走也只会同样失败；等待期间被中止则立刻结束这一步。
+
+`maxSwitches` 是保险丝而不是目标：它封顶的是这一步在所有趟数里累计的尝试次数，到点就报最后一次失败，而不是无限循环。
 
 ## 思考强度
 
@@ -178,6 +180,9 @@ deepseek-offpeak   00:30–08:30、22:00–23:30   先走 deepseek-account/*，�
 | `profiles[].id` | 配置 | 就是模型 id：`autorouter/<id>`，也是选择器里显示的名字 |
 | `profiles[].chain[]` | 配置 | 有序路由；`provider` + `model` 必须存在于宿主。`cooldownMs` 与 `effortMap` 按路由设置 |
 | `profiles[].policy.maxSwitches` | 配置 | 一步之内的切换上限，到点停下而不是循环 |
+| `policy.chainPasses` | 配置 | 一步之内可以把链走几趟（`1` = 只走一趟），后续每趟之前先等待 |
+| `policy.backoffBaseMs` / `backoffMaxMs` | 配置 | 第 2、3… 趟之前的等待，从基数翻倍、由上限封顶；`0` 关闭等待 |
+| `policy.recovery` | 配置 | `timer`（固定冷却）或 `half-open`（`failureWindowMs` 内每次失败翻倍，由 `maxCooldownMs` 封顶） |
 | `policy.cooldownMs` / `cooldownJitterRatio` | 配置 | 记账后的冷却，以及可选的抖动，避免多条路由同时回来 |
 | `policy.maxCooldownMs` | 配置 | 升级后冷却的上限；`0` 表示不设上限 |
 | `policy.probeWhenCooled` | 配置 | 没有健康路由时改试冷却中的路由（恢复时间近的先试），而不是让这一步直接失败 |

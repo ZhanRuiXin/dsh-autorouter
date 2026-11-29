@@ -8,7 +8,9 @@
  *  - `usage` chunks never commit, but are buffered and replayed so a failed
  *    attempt still reports what it spent,
  *  - after output is committed, a failure is forwarded untouched,
- *  - the fuse is `maxSwitches`, so attempts <= maxSwitches + 1.
+ *  - one pass walks the candidates once; `chainPasses` lets a step wait and
+ *    walk the chain again, and the fuse `maxSwitches` caps every attempt the
+ *    step makes across all passes.
  */
 
 import { entryKey } from '../config.js'
@@ -18,6 +20,37 @@ import { attemptIdleFailure, createIdleGuard } from './idle.js'
 import { orderCandidates, usability } from './select.js'
 
 const OUTPUT_CHUNKS = new Set(['block-start', 'text-delta', 'reasoning-delta', 'tool-call-delta'])
+
+/** Resolve after `ms`, or as soon as the caller aborts. */
+function sleepWithSignal(ms, signal) {
+  if (!(ms > 0)) return Promise.resolve()
+  return new Promise((resolve) => {
+    if (signal?.aborted === true) {
+      resolve()
+      return
+    }
+    const finish = () => {
+      if (typeof timer.unref === 'function') timer.unref()
+      signal?.removeEventListener?.('abort', onAbort)
+      resolve()
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    if (typeof timer.unref === 'function') timer.unref()
+    signal?.addEventListener?.('abort', onAbort, { once: true })
+  })
+}
+
+/** Wait before pass N+1: doubling from `backoffBaseMs`, capped by `backoffMaxMs`. */
+function passDelay(policy, pass) {
+  const base = Math.max(0, policy.backoffBaseMs ?? 0)
+  const cap = Math.max(0, policy.backoffMaxMs ?? 0)
+  if (base === 0 || cap === 0) return 0
+  return Math.min(cap, base * 2 ** Math.max(0, pass - 1))
+}
 
 function provenanceOf(replayState) {
   if (typeof replayState !== 'object' || replayState === null) return undefined
@@ -95,6 +128,7 @@ export async function* walkRoute(input) {
     makeError,
     now = Date.now,
     random = Math.random,
+    sleep = sleepWithSignal,
     log = {},
   } = input
 
@@ -124,11 +158,14 @@ export async function* walkRoute(input) {
   }
 
   const messages = restoreProvenance(options.messages, options.provider)
-  const candidates = selection.candidates
+  let candidates = selection.candidates
   // Everything from this index on is a cooling route attempted as a last resort.
-  const usableCount = selection.usable ?? candidates.length
+  let usableCount = selection.usable ?? candidates.length
   let index = 0
   let switches = 0
+  let passes = 1
+  let attempted = false
+  let lastRetryable = false
   let lastFailure
   let repairedKey
   let probed = false
@@ -136,8 +173,36 @@ export async function* walkRoute(input) {
   for (;;) {
     const entry = candidates[index]
     if (entry === undefined) {
-      // The chain ran out before the fuse tripped: forward the last verdict so
-      // the caller still gets a terminal finish chunk.
+      // The chain ran out before the fuse tripped. When the operator allows more
+      // than one pass and the failures were transient, wait and walk it again;
+      // that is what rides out a storm. Otherwise forward the last verdict so the
+      // caller still gets a terminal finish chunk.
+      const again =
+        policy.chainPasses > passes &&
+        attempted === true &&
+        lastRetryable === true &&
+        switches < policy.maxSwitches &&
+        options.signal?.aborted !== true
+      if (again) {
+        const delay = passDelay(policy, passes)
+        log.info?.(
+          `llm-autorouter: every route in "${profile.id}" failed; pass ${passes + 1}/${policy.chainPasses} in ${delay}ms`,
+        )
+        attempted = false
+        lastRetryable = false
+        probed = false
+        await sleep(delay, options.signal)
+        const next = orderCandidates({ profile, state, now: now(), sessionId })
+        if (options.signal?.aborted === true || next.candidates.length === 0) {
+          if (lastFailure !== undefined) yield lastFailure
+          return
+        }
+        candidates = next.candidates
+        usableCount = next.usable ?? candidates.length
+        index = 0
+        passes += 1
+        continue
+      }
       if (lastFailure !== undefined) yield lastFailure
       return
     }
@@ -180,6 +245,8 @@ export async function* walkRoute(input) {
     if (mapping.error !== undefined) {
       const failure = { message: mapping.error.message, code: 'UNSUPPORTED_REASONING_EFFORT' }
       lastFailure = failureChunk(failure)
+      // Not a transient upstream verdict: another pass would fail the same way.
+      lastRetryable = false
       if (switches >= policy.maxSwitches) {
         yield lastFailure
         return
@@ -203,6 +270,7 @@ export async function* walkRoute(input) {
     const guard = createIdleGuard({ idleMs: policy.attemptIdleMs, parentSignal: options.signal })
     if (guard !== undefined) attemptOptions.signal = guard.signal
 
+    attempted = true
     state.noteAttempt(key)
     let committed = false
     let pendingUsage = []
@@ -337,6 +405,7 @@ export async function* walkRoute(input) {
     if (swallowed === undefined) return
 
     lastFailure = swallowed.chunk
+    lastRetryable = swallowed.verdict.retryable === true
     // Usage the failed attempt already reported is real spend: replay it before
     // the next attempt so the host can account for it.
     for (const pending of pendingUsage) yield pending

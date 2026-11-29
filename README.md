@@ -113,7 +113,9 @@ A route that fails is booked and cools down (`cooldownMs`, `5` minutes by defaul
 
 When **every** route is cooling — a provider storm — the step does not fail with "no healthy route". The cooling routes are appended as last-resort probes, soonest recovery first, and the first route that recovered serves the step. Without that, one bad minute would take the virtual model offline for the whole cooldown and cut the conversation; with it, the workflow keeps retrying and resumes as soon as any provider answers again. A successful probe clears that route's cooldown. Set `probeWhenCooled: false` to restore the hard failure.
 
-`maxSwitches` is a fuse, not a target: the walk stops after that many switches in one step and reports the last failure instead of looping.
+One pass walks the chain once. `chainPasses` (default `1`) lets a step walk it again after waiting, which is how a short storm is ridden out inside a single request instead of ending it: the wait doubles from `backoffBaseMs` up to `backoffMaxMs` (`0` either value = no wait), and another pass starts only when the previous one ended on a transient failure. A request-scoped failure (context too large, unsupported parameter) is never retried, because a second pass would fail the same way, and an abort during the wait ends the step immediately.
+
+`maxSwitches` is a fuse, not a target: it caps the attempts one step may make across all of its passes, and the step reports the last failure instead of looping.
 
 ## Reasoning effort
 
@@ -178,6 +180,9 @@ The configuration lives in the profile patch row that the bundle inserts, and th
 | `profiles[].id` | config | Becomes the model id: `autorouter/<id>`; also the display name in the picker |
 | `profiles[].chain[]` | config | Ordered routes; `provider` + `model` must exist in the host. `cooldownMs` and `effortMap` are per route |
 | `profiles[].policy.maxSwitches` | config | Fuse for one step; the walk stops instead of looping |
+| `policy.chainPasses` | config | How many times one step may walk the chain (`1` = single pass); each further pass waits first |
+| `policy.backoffBaseMs` / `backoffMaxMs` | config | Wait before pass 2, 3, … doubling from the base and capped by the max; `0` disables the wait |
+| `policy.recovery` | config | `timer` (fixed cooldown) or `half-open` (each failure inside `failureWindowMs` doubles it, capped by `maxCooldownMs`) |
 | `policy.cooldownMs` / `cooldownJitterRatio` | config | Cooldown after a booked failure, plus optional spread so routes do not come back in lockstep |
 | `policy.maxCooldownMs` | config | Ceiling for an escalated cooldown; `0` means no cap |
 | `policy.probeWhenCooled` | config | Try cooling routes (soonest recovery first) instead of failing the step when nothing is healthy |

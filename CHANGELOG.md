@@ -16,6 +16,13 @@ Every version below was a working bundle: the suite passes on each tagged commit
   an outage longer than the storm. An explicit upstream `Retry-After` still wins over the cap.
 - the settings page gained the two matching controls (max cooldown in minutes, the probe toggle), and
   both READMEs explain what happens when every provider fails at once.
+- `policy.chainPasses` (default `1`) makes a step configurable in how many times it may walk the
+  whole chain. Each further pass waits first, doubling `policy.backoffBaseMs` up to
+  `policy.backoffMaxMs`, so a short storm can be ridden out inside one request instead of ending
+  the step. Passes only follow a transient failure, never a request-scoped one, and an abort during
+  the wait stops at once. `maxSwitches` still caps the attempts across all passes.
+- the recovery selector now offers the two modes that exist (`timer`, `half-open`) instead of a
+  "never" option that was silently normalized back to `timer`.
 
 ## 0.4.0
 

@@ -63,7 +63,7 @@ function harness(script) {
   }
 }
 
-function run(walk, options = {}) {
+function run(walk, options = {}, extra = {}) {
   return walkRoute({
     options: {
       provider: 'autorouter',
@@ -80,6 +80,7 @@ function run(walk, options = {}) {
     makeError,
     now: () => NOW,
     random: () => 0.5,
+    ...extra,
   })
 }
 
@@ -214,6 +215,61 @@ test('maxSwitches 0 stops after the first failure', async () => {
 
   assert.equal(walk.attempts.length, 1)
   assert.equal(chunks.at(-1).reason.failure.code, 'QUOTA')
+})
+
+test('chainPasses waits and walks the chain again', async () => {
+  const sleeps = []
+  const walk = setup([[fail('QUOTA', 429)], [fail('QUOTA', 429)], [text('ok'), ok()]], {
+    policy: { chainPasses: 2, backoffBaseMs: 25, backoffMaxMs: 40, cooldownMs: 60_000 },
+  })
+  const chunks = await collect(
+    run(walk, {}, { sleep: async (ms) => { sleeps.push(ms) } }),
+  )
+
+  assert.deepEqual(sleeps, [25])
+  assert.equal(walk.attempts.length, 3)
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+})
+
+test('a second pass is not attempted for a request-scoped failure', async () => {
+  const sleeps = []
+  const walk = setup([[fail('CONTEXT_WINDOW_EXCEEDED')]], {
+    chain: [{ provider: 'a', model: 'm1' }],
+    policy: { chainPasses: 3, backoffBaseMs: 10, backoffMaxMs: 30, cooldownMs: 60_000 },
+  })
+  const chunks = await collect(
+    run(walk, {}, { sleep: async (ms) => { sleeps.push(ms) } }),
+  )
+
+  assert.deepEqual(sleeps, [])
+  assert.equal(walk.attempts.length, 1)
+  assert.equal(chunks.at(-1).reason.failure.code, 'CONTEXT_WINDOW_EXCEEDED')
+})
+
+test('an abort during the wait ends the step instead of starting another pass', async () => {
+  const controller = new AbortController()
+  const walk = setup([[fail('RATE_LIMIT', 429)], [text('ok'), ok()]], {
+    chain: [{ provider: 'a', model: 'm1' }],
+    policy: { chainPasses: 2, backoffBaseMs: 10, backoffMaxMs: 20, cooldownMs: 60_000 },
+  })
+  const chunks = await collect(
+    run(walk, { signal: controller.signal }, { sleep: async () => { controller.abort() } }),
+  )
+
+  assert.equal(walk.attempts.length, 1)
+  assert.equal(chunks.at(-1).reason.failure.code, 'RATE_LIMIT')
+})
+
+test('maxSwitches still caps attempts across passes', async () => {
+  const sleeps = []
+  const walk = setup([[fail('QUOTA', 429)]], {
+    chain: [{ provider: 'a', model: 'm1' }],
+    policy: { chainPasses: 3, maxSwitches: 0, cooldownMs: 60_000 },
+  })
+  await collect(run(walk, {}, { sleep: async (ms) => { sleeps.push(ms) } }))
+
+  assert.deepEqual(sleeps, [])
+  assert.equal(walk.attempts.length, 1)
 })
 
 test('effort is clamped per target and inherited by a capable one', async () => {

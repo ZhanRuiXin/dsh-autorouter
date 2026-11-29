@@ -39,15 +39,29 @@ test('normalizeConfig fills defaults and bounds numbers', () => {
   assert.equal(profile.name, 'Auto')
   assert.equal(profile.chain.length, 1)
   assert.equal(profile.policy.maxSwitches, 8)
+  assert.equal(profile.policy.chainPasses, 1)
   assert.equal(profile.policy.effortPolicy, 'clamp')
 
   const bounded = normalizeConfig({
     profiles: [{ id: 'p', chain: [], policy: { maxSwitches: 999, cooldownMs: -5, stickinessTtlMs: 1, defaultContextWindow: 10 } }],
   }).profiles[0]
   assert.equal(bounded.policy.maxSwitches, 32)
+  assert.equal(bounded.policy.chainPasses, 1)
   assert.equal(bounded.policy.cooldownMs, 0)
   assert.equal(bounded.policy.stickinessTtlMs, 60_000)
   assert.equal(bounded.policy.defaultContextWindow, 8_000)
+})
+
+test('chainPasses is clamped to at least one pass', () => {
+  const config = normalizeConfig({
+    profiles: [{ id: 'p', chain: [], policy: { chainPasses: 0 } }],
+  })
+  assert.equal(config.profiles[0].policy.chainPasses, 1)
+
+  const high = normalizeConfig({
+    profiles: [{ id: 'p', chain: [], policy: { chainPasses: 99 } }],
+  })
+  assert.equal(high.profiles[0].policy.chainPasses, 20)
 })
 
 test('normalizeConfig drops invalid and self-referential entries', () => {
