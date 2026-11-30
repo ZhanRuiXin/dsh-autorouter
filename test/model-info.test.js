@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { normalizeConfig } from '../src/config.js'
-import { resolveProfileInfo, toModelInfo } from '../src/router/model-info.js'
+import { readQuantity, resolveProfileInfo, toModelInfo } from '../src/router/model-info.js'
 
 /** Mirror of the host's `LlmRuntime#normalizeModelInfo` checks. */
 function assertHostAccepts(provider, model, resolved) {
@@ -116,6 +116,109 @@ test('a nonsense context window never reaches the host as nonsense', async () =>
   )
   assert.equal(fractional.context.contextWindow, 64000)
   assert.equal(fractional.defaultMaxTokens, 12)
+})
+
+test('readQuantity reads quantities strictly and rejects malformed forms', () => {
+  const accepted = [
+    [284000, 284000],
+    ['284000', 284000],
+    [' 284000 ', 284000],
+    ['284K', 284000],
+    ['284k', 284000],
+    ['1.5M', 1500000],
+    ['2G', 2_000_000_000],
+    ['0.5K', 500],
+    [0.5, 1],
+  ]
+  for (const [value, expected] of accepted) {
+    assert.equal(readQuantity(value), expected, `accepted ${String(value)}`)
+  }
+
+  const rejected = ['abc', '-5', '0', '1.5.2', '284 K', '2 G', '284K tokens', '', '  ', null, undefined, NaN, Infinity, -1, 0]
+  for (const value of rejected) {
+    assert.equal(readQuantity(value), undefined, `rejected ${String(value)}`)
+  }
+})
+
+test('a budget written as 284K is read as a number', async () => {
+  const routes = chainOf([{ provider: 'a', model: 'm' }, { provider: 'b', model: 'n' }])
+  const resolved = await resolveProfileInfo(
+    routes,
+    async (provider) => ({ defaultMaxTokens: provider === 'a' ? 256000 : '284K' }),
+    { maxTokensPolicy: 'min' },
+  )
+  assert.equal(resolved.defaultMaxTokens, 256000)
+  assertHostAccepts('autorouter', 'auto', toModelInfo('autorouter', routes, resolved))
+})
+
+test('a lowercase suffix and a padded numeric string are read as numbers', async () => {
+  const routes = chainOf([{ provider: 'a', model: 'm' }, { provider: 'b', model: 'n' }])
+  const lowercase = await resolveProfileInfo(
+    routes,
+    async (provider) => ({ defaultMaxTokens: provider === 'a' ? '284k' : 300000 }),
+    { maxTokensPolicy: 'min' },
+  )
+  assert.equal(lowercase.defaultMaxTokens, 284000)
+
+  const padded = await resolveProfileInfo(
+    routes,
+    async (provider) => ({ defaultMaxTokens: provider === 'a' ? ' 284000 ' : 300000 }),
+    { maxTokensPolicy: 'min' },
+  )
+  assert.equal(padded.defaultMaxTokens, 284000)
+})
+
+test('suffixed budgets are compared in the same unit', async () => {
+  const resolved = await resolveProfileInfo(
+    chainOf([{ provider: 'a', model: 'm' }, { provider: 'b', model: 'n' }]),
+    async (provider) => ({ defaultMaxTokens: provider === 'a' ? '284K' : '300K' }),
+    { maxTokensPolicy: 'min' },
+  )
+  assert.equal(resolved.defaultMaxTokens, 284000)
+
+  const decimal = await resolveProfileInfo(
+    chainOf([{ provider: 'a', model: 'm' }, { provider: 'b', model: 'n' }]),
+    async (provider) => ({ defaultMaxTokens: provider === 'a' ? '1.5M' : 2_000_000 }),
+    { maxTokensPolicy: 'min' },
+  )
+  assert.equal(decimal.defaultMaxTokens, 1500000)
+})
+
+test('context windows accept a quantity string too', async () => {
+  const resolved = await infoOfMap({
+    'a/m': { context: { contextWindow: '284K' } },
+    'b/n': { context: { contextWindow: 128000 } },
+  })
+  assert.equal(resolved.context.contextWindow, 128000)
+})
+
+test('a malformed quantity is ignored on both budget and context window', async () => {
+  const routes = chainOf([{ provider: 'a', model: 'm' }, { provider: 'b', model: 'n' }])
+  const malformed = ['abc', '-5', '0', '1.5.2', '284 K']
+
+  for (const value of malformed) {
+    const budget = await resolveProfileInfo(
+      routes,
+      async (provider) => ({ defaultMaxTokens: provider === 'a' ? 512000 : value }),
+      { maxTokensPolicy: 'min' },
+    )
+    assert.equal(budget.defaultMaxTokens, 512000, `budget ${value}`)
+
+    const window = await resolveProfileInfo(
+      routes,
+      async (provider) => ({ context: { contextWindow: provider === 'a' ? 400000 : value } }),
+    )
+    assert.equal(window.context.contextWindow, 400000, `context window ${value}`)
+  }
+})
+
+test('when every quantity is malformed the fallbacks apply', async () => {
+  const resolved = await infoOfMap({
+    'a/m': { context: { contextWindow: '284 K' }, defaultMaxTokens: 'abc' },
+    'b/n': { context: { contextWindow: '1.5.2' }, defaultMaxTokens: '0' },
+  })
+  assert.equal(resolved.context.contextWindow, 128000)
+  assert.equal(resolved.defaultMaxTokens, undefined)
 })
 
 test('the advertised output budget is the chain minimum by default', async () => {

@@ -125,7 +125,7 @@ DSH 的默认 agent 模型带 `reasoningEffort: max`，而一条链上各路由�
 - 每次尝试按 `entry.effortMap[effort]` → 目标声明的 `defaultEffort` → 省略参数 的顺序折算。目标接不住时由 `effortPolicy` 决定：`clamp`（默认）用最接近的已声明 effort，`drop` 省略，`fail` 放弃这次尝试。
 - 完全不声明 reasoning 的目标算「已知没有 reasoning」：参数直接丢掉而不是转发，因为转发会让 DSH 在适配器运行前就拒绝调用。如果上游仍然回 `UNSUPPORTED_REASONING_EFFORT`，去掉参数后对同一条路由重试一次——绝不因为一个调用方无从知道的参数而放弃一条路由。
 
-虚拟模型还会公布单轮输出预算。默认取链上声明过的 `defaultMaxTokens` 的最小值——当某条路由明显弱于其余路由时，这是最保守的选择。`policy.maxTokensPolicy: 'max'` 改成取最大值，适用于链上最弱的那条也能吃下长输出的场景；`'fixed'` 则直接公布 `policy.fixedMaxTokens`（默认 `16384`），即使所有路由都没声明这个值。取最小值保持了旧行为、也是安全的默认值，但它会把整档位的预算压到最弱那条路由的水平，长回答容易撞 `finish_reason: length` 而失败整轮。
+虚拟模型还会公布单轮输出预算。路由声明的 `defaultMaxTokens` 与 `context.contextWindow` 既可以是数字，也可以是 `284K`、`284k`、`1.5M` 这样的带单位写法；`K`/`M`/`G` 分别按 1000、1,000,000、1,000,000,000 换算，无法解析的值视为未声明。预算默认取链上声明过的 `defaultMaxTokens` 的最小值——当某条路由明显弱于其余路由时，这是最保守的选择。`policy.maxTokensPolicy: 'max'` 改成取最大值，适用于链上最弱的那条也能吃下长输出的场景；`'fixed'` 则直接公布 `policy.fixedMaxTokens`（默认 `16384`），即使所有路由都没声明预算。取最小值保持了旧行为、也是安全的默认值，但它会把整档位的预算压到最弱那条路由的水平，长回答容易撞 `finish_reason: length` 而失败整轮。
 
 ## 时间段
 

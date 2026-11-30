@@ -23,6 +23,10 @@ Every version below was a working bundle: the suite passes on each tagged commit
   weakest declared route and `max` the largest one, so an unused fixed value can no longer look like
   an input to the aggregation. The settings page hides the fixed budget input in the other two modes
   and says on the policy selector that the value applies only to the fixed policy.
+- declared output budgets and context windows accept a quantity string as well as a number:
+  `284K`, `284k`, `1.5M` and `' 284000 '` all resolve, with `K`/`M`/`G` scaling by
+  1000/1,000,000/1,000,000,000. A malformed value such as `'0'`, `'-5'`, `'1.5.2'` or `'284 K'`
+  is treated as undeclared.
 - a new profile starts from the host's default policy instead of inheriting its neighbour's edited one, so
   the trigger error codes and HTTP statuses are already populated when the card first appears. Copy still
   clones the source profile.

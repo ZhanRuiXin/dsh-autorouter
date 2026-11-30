@@ -11,6 +11,35 @@ export function profileDisplayName(profile) {
   return profile.name === '' ? profile.id : profile.name
 }
 
+const QUANTITY_PATTERN = /^(\d+(?:\.\d+)?)([kmg])?$/i
+const QUANTITY_MULTIPLIERS = { k: 1000, m: 1_000_000, g: 1_000_000_000 }
+
+/**
+ * Read a token quantity declared by a provider. Accepts a positive number or a
+ * string such as `284000`, `284K`, `284k` or `1.5M`. K/M/G scale by 1000,
+ * 1,000,000 and 1,000,000,000 (decimal, not 1024). Anything malformed is
+ * treated as undeclared, and a positive value below 1 is raised to 1.
+ */
+export function readQuantity(value) {
+  let amount
+  let suffix = ''
+  if (typeof value === 'number') {
+    amount = value
+  } else if (typeof value === 'string') {
+    const match = QUANTITY_PATTERN.exec(value.trim())
+    if (match === null) return undefined
+    amount = Number(match[1])
+    suffix = (match[2] ?? '').toLowerCase()
+  } else {
+    return undefined
+  }
+  if (!Number.isFinite(amount) || amount <= 0) return undefined
+  const scaled = amount * (QUANTITY_MULTIPLIERS[suffix] ?? 1)
+  if (!Number.isFinite(scaled)) return undefined
+  const quantity = Math.max(1, Math.floor(scaled))
+  return Number.isSafeInteger(quantity) ? quantity : undefined
+}
+
 function intersectModalities(infos) {
   const known = infos
     .map((info) => info?.inputModalities)
@@ -43,8 +72,8 @@ export async function resolveProfileInfo(profile, infoOf, policy = {}) {
   const known = infos.filter((info) => info !== undefined && info !== null)
 
   const windows = known
-    .map((info) => info.context?.contextWindow)
-    .filter((value) => typeof value === 'number' && Number.isFinite(value) && value > 0)
+    .map((info) => readQuantity(info.context?.contextWindow))
+    .filter((value) => value !== undefined)
   const fallbackWindow = policy.defaultContextWindow ?? 128000
   // The host validates this as a positive integer and throws otherwise, so the
   // last step is a coercion rather than a hope.
@@ -56,9 +85,8 @@ export async function resolveProfileInfo(profile, infoOf, policy = {}) {
   )
 
   const declaredMaxTokens = known
-    .map((info) => info.defaultMaxTokens)
-    .filter((value) => typeof value === 'number' && Number.isFinite(value) && value > 0)
-    .map((value) => Math.max(1, Math.floor(value)))
+    .map((info) => readQuantity(info.defaultMaxTokens))
+    .filter((value) => value !== undefined)
 
   // The advertised single-turn budget is the profile's own choice. `min` keeps
   // the conservative behaviour (the weakest route must survive it); `max` is
