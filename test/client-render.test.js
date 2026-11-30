@@ -137,6 +137,7 @@ const SETTINGS_STATE = [
   { kind: 'value', initial: { providers: [] }, value: CATALOG }, // catalog
   { kind: 'value', initial: '', value: '' }, // catalogError
   { kind: 'value', initial: false, value: false }, // catalogBusy
+  { kind: 'value', initial: {}, value: {} }, // defaultsPolicy
   { kind: 'value', initial: 'routes', value: 'routes' }, // tab  (overridden per render)
   { kind: 'value', initial: false, value: false }, // busy
   { kind: 'value', initial: false, value: false }, // dirty
@@ -451,10 +452,10 @@ function renderPage(
     3: config,
     4: config,
     7: catalog,
-    10: tab,
-    12: dirty,
-    16: scheme,
-    17: new Set(collapsed),
+    11: tab,
+    13: dirty,
+    17: scheme,
+    18: new Set(collapsed),
   })
   return renderWithScenario(setupResult, scenario)
 }
@@ -551,6 +552,46 @@ test('a second copy steps past an id that is already taken', () => {
   assert.equal(next.profiles.length, 3)
   assert.equal(next.profiles[1].id, 'auto-copy-2', 'a taken marker is not reused')
   assert.ok(next.profiles[1].name.startsWith('Auto'))
+})
+
+test('a new profile is seeded from the host defaults, not its neighbour', async () => {
+  const custom = structuredClone(CONFIG)
+  custom.profiles[0].policy.triggerCodes = ['CUSTOM']
+  custom.profiles[0].policy.triggerStatuses = [418]
+  const defaults = {
+    policy: {
+      triggerCodes: ['AUTH', 'QUOTA', 'RATE_LIMIT'],
+      triggerStatuses: [401, 402, 403, 408, 409, 425, 429, 500, 502, 503, 504, 529],
+    },
+  }
+  const setupResult = setup({
+    fetch: async (url) => {
+      if (url === '/api/autorouter/state') return response({ revision: 7, config: custom, status: STATUS, defaults })
+      if (url === '/api/autorouter/catalog') return response(CATALOG)
+      throw new Error(`unexpected request ${url}`)
+    },
+  })
+  const scenario = settingsScenario({ 0: true, 3: null, 4: null, 5: undefined, 6: null })
+  renderWithScenario(setupResult, scenario)
+
+  setupResult.react.effects()[1]()
+  await settle()
+  applyRecordedUpdates(scenario)
+
+  assert.deepEqual(scenario[10].value, defaults.policy, 'the host defaults are kept for the add action')
+  assert.equal(scenario[3].value, custom, 'the saved configuration loaded')
+
+  const page = renderWithScenario(setupResult, scenario)
+  const add = findAll(page.tree, (node) => node.type === 'button' && text(node) === '+ addProfile')[0]
+  assert.ok(add, 'the new-profile action renders')
+  add.props.onClick()
+  applyRecordedUpdates(scenario)
+
+  const created = scenario[3].value.profiles[1]
+  assert.ok(created, 'the new profile was appended')
+  assert.deepEqual(created.policy.triggerCodes, defaults.policy.triggerCodes, 'the default codes are already filled in')
+  assert.deepEqual(created.policy.triggerStatuses, defaults.policy.triggerStatuses, 'the default statuses are already filled in')
+  assert.notDeepEqual(created.policy.triggerCodes, ['CUSTOM'], "a neighbour's edited triggers are not inherited")
 })
 
 test('both locales carry exactly the same keys', () => {

@@ -23,6 +23,9 @@ Every version below was a working bundle: the suite passes on each tagged commit
   weakest declared route and `max` the largest one, so an unused fixed value can no longer look like
   an input to the aggregation. The settings page hides the fixed budget input in the other two modes
   and says on the policy selector that the value applies only to the fixed policy.
+- a new profile starts from the host's default policy instead of inheriting its neighbour's edited one, so
+  the trigger error codes and HTTP statuses are already populated when the card first appears. Copy still
+  clones the source profile.
 
 ## 0.4.1
 

@@ -152,6 +152,8 @@ Three tabs, nothing else:
 
 The page loads the saved configuration first and the provider catalog separately, so a provider that is slow to list its models only affects the pickers: the page stays editable and says which part of the catalog is missing. **Refresh catalog** asks for a forced rebuild; a partial result is labelled, and a failed forced rebuild falls back to the last good catalog instead of failing the page.
 
+A new profile is seeded with the host's default policy, so the trigger error codes and HTTP statuses are filled in before the first save. **Copy** still clones the source profile's own policy.
+
 ## Where settings are stored
 
 The configuration lives in the profile patch row that the bundle inserts, and the settings page writes it back there:

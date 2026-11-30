@@ -1478,6 +1478,7 @@ window.__ModuleLoader__.load({
       const [catalog, setCatalog] = useState({ providers: [] })
       const [catalogError, setCatalogError] = useState('')
       const [catalogBusy, setCatalogBusy] = useState(false)
+      const [defaultsPolicy, setDefaultsPolicy] = useState({})
       const [tab, setTab] = useState('routes')
       const [busy, setBusy] = useState(false)
       const [dirty, setDirty] = useState(false)
@@ -1568,6 +1569,7 @@ window.__ModuleLoader__.load({
         setStatus(state.status ?? null)
         setRevision(state.revision)
         setServerConfig(state.config)
+        setDefaultsPolicy(state.defaults?.policy ?? {})
         if (!keepDraft) {
           setDraft(state.config)
           setDirty(false)
@@ -1720,7 +1722,7 @@ window.__ModuleLoader__.load({
             name: id,
             enabled: true,
             chain: [],
-            policy: structuredClone(next.profiles[next.profiles.length - 1]?.policy ?? {}),
+            policy: structuredClone(defaultsPolicy ?? {}),
           })
         })
       }

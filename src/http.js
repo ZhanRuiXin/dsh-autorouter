@@ -6,7 +6,7 @@
  * It never returns credentials, prompts or message bodies.
  */
 
-import { ENTRY_ID, PROVIDER_ID, matchSettingsEntry, normalizeConfig } from './config.js'
+import { DEFAULT_POLICY, ENTRY_ID, PROVIDER_ID, matchSettingsEntry, normalizeConfig } from './config.js'
 
 const MAX_BODY = 2 * 1024 * 1024
 /** How long one provider may take to answer `listModels` in the catalog. */
@@ -161,6 +161,9 @@ export function installRoutes(deps) {
           revision: descriptor?.revision,
           config: redact(config),
           status: { ...state.snapshot(config, Date.now()), version },
+          // The page seeds a new profile from the host's own defaults instead
+          // of copying a neighbour or hard-coding constants in the browser.
+          defaults: { policy: structuredClone(DEFAULT_POLICY) },
         })
       },
     },

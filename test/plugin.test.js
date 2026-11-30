@@ -313,6 +313,12 @@ test('state and config handlers are well formed, and a stale revision is refused
   assert.equal(state.body.status.routes.length, 3)
   assert.match(state.body.status.version, /^\d+\.\d+\.\d+$/, 'the page must be able to tell which host code is running')
   assert.ok(Array.isArray(state.body.status.sessions))
+  assert.deepEqual(
+    state.body.defaults.policy.triggerCodes,
+    ['AUTH', 'QUOTA', 'RATE_LIMIT'],
+    'the page seeds a new profile from the host defaults',
+  )
+  assert.deepEqual(state.body.defaults.policy.triggerStatuses, [401, 402, 403, 408, 409, 425, 429, 500, 502, 503, 504, 529])
 
   const stale = await call(harness, '/api/autorouter/config', {
     method: 'PUT',
