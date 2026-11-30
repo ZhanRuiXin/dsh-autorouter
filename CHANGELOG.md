@@ -4,6 +4,22 @@ Notable changes to `dsh-autorouter`. The shape follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses semantic versioning.
 Every version below was a working bundle: the suite passes on each tagged commit.
 
+## 0.4.2
+
+- the provider catalog is bounded per provider: `listModels` calls run in parallel, each with its
+  own timeout (2500ms by default, overridable), and a slow or broken provider only yields an empty
+  model list for that provider plus `partial: true` on the catalog. Before this, one provider that
+  never answered held the whole settings page open.
+- the settings page no longer treats a catalog failure as a page failure. `/api/autorouter/state`
+  is fetched and rendered first; the catalog is a separate request whose failure is shown as a
+  local notice, so route editing stays available. Only a failed state read puts the page into its
+  full error state.
+- the catalog route is cached for 30 seconds by default; `?refresh=1` forces a rebuild, and a
+  failed forced rebuild serves the last successful catalog marked `stale: true` instead of a 500.
+  The routes tab gained a **Refresh catalog** button, and a partial catalog is labelled.
+- settings requests now time out after 10 seconds with readable text, and HTTP 401/403 says the
+  session expired and asks for a reload/re-authorization instead of showing a bare `HTTP 401`.
+
 ## 0.4.1
 
 - a provider storm no longer disables the virtual model. When every route is cooling, the step keeps

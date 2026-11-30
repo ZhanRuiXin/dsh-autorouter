@@ -2,7 +2,7 @@
 
 > 目标：DSH 的模型选择器里只出现一个 provider `autorouter`（显示名 **AutoRouter**）。所有请求按一条可配置的回退链，在已登记的 provider/model 之间做**额度感知**的选择与轮换；思考强度（reasoning effort）随请求继承到实际执行的路由；全部设置通过 **设置 → AutoRouter** 页面完成，不要求用户编辑 YAML。
 
-状态：已实现（v0.4.1，2026-11-30）。
+状态：已实现（v0.4.2，2026-11-30）。
 
 **实现与初稿的差异以本节为准：**
 
@@ -63,6 +63,10 @@
   不归咎于路由，因为那是调用方的决定。
 - 新增 `test/client-render.test.js`：用 React double 在纯 Node 下渲染三个 tab，
   `useState` 顺序表一旦错位即失败。
+- 设置页的数据面按依赖拆开：`/api/autorouter/state` 先返回并渲染，目录单独请求；目录里每个
+  provider 的 `listModels` 都有超时与隔离（默认 2500ms，可注入），任一失败只把目录标成
+  `partial: true`，不会让整页失败。目录默认走 30 秒缓存，`?refresh=1` 才强刷；强刷失败时
+  回退到上一份成功缓存并标 `stale: true`。
 - 下文 §6/§7 的 `tier/weight/limits` 与 §5.5 保留为设计演进记录，不再代表实现。
 
 ---

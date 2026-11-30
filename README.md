@@ -4,7 +4,7 @@
 
 **A DSH plugin that makes every provider and model you already registered look like one provider, with a fallback chain behind it.**
 
-**Version 0.4.1** · **Updated 2026-11-30**
+**Version 0.4.2** · **Updated 2026-11-30**
 
 <p align="center"><strong>English</strong> · <a href="docs/README.zh-CN.md">简体中文</a></p>
 
@@ -62,7 +62,7 @@ AutoRouter ships as a DSH bundle and is published on npm as `dsh-autorouter`.
 ### Install from the DSH plugins page
 
 1. Open **Settings → Plugins** and click **Add**.
-2. Paste the install spec: `dsh-autorouter@0.4.1` for the npm package, `github:ZhanRuiXin/dsh-autorouter#v0.4.1` to pin the source, or `link:/absolute/path/to/dsh-autorouter` for a local checkout.
+2. Paste the install spec: `dsh-autorouter@0.4.2` for the npm package, `github:ZhanRuiXin/dsh-autorouter#v0.4.2` to pin the source, or `link:/absolute/path/to/dsh-autorouter` for a local checkout.
 3. **Restart DSH.** The host half registers the adapter and the HTTP routes at startup; the client half loads with the page.
 4. Open **Settings → AutoRouter**, create a profile, and add the routes you want in the chain.
 
@@ -75,7 +75,7 @@ dsh plugin add dsh-autorouter@0.2.1
 To pin the source instead of the registry:
 
 ```text
-dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.1
+dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.2
 ```
 
 > The bundle is profile-level: installing it in one profile does not enable it in another, and the settings page appears only in the profile where the row is enabled.
@@ -86,7 +86,7 @@ A fresh install ships **no route plan** on purpose: nothing is routed until you 
 
 1. **+ New profile** — the profile id becomes the model id (`auto` → `AutoRouter / auto`).
 2. **Add route** — pick a provider and a model from the registered ones. Repeat for each route; the order in the card is the order they are tried.
-3. **Save**. The header version line should read `host v0.4.1`; if it says the host has not reported a version, DSH is still running the old process.
+3. **Save**. The header version line should read `host v0.4.2`; if it says the host has not reported a version, DSH is still running the old process.
 4. **Try once** on the status tab. It sends one real minimal request through `autorouter/<profile>` and reports the route that served it, the elapsed time and the text.
 5. Pick `AutoRouter / <profile>` in the model picker, or point `agent-default-model` at `{ "provider": "autorouter", "model": "auto" }`.
 
@@ -149,6 +149,8 @@ Three tabs, nothing else:
 - **JSON** — the whole configuration, editable, folded back into the form on apply.
 
 **Save** is always clickable and answers with the configuration that was actually written, then refreshes the page from the server. **Undo** is the local inverse: it drops unsaved edits and restores the last saved configuration without a network round trip. Writes go through `settings.replace(ns, value, revision)`, so a stale tab gets `409` instead of overwriting someone else's save.
+
+The page loads the saved configuration first and the provider catalog separately, so a provider that is slow to list its models only affects the pickers: the page stays editable and says which part of the catalog is missing. **Refresh catalog** asks for a forced rebuild; a partial result is labelled, and a failed forced rebuild falls back to the last good catalog instead of failing the page.
 
 ## Where settings are stored
 

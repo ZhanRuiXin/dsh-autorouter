@@ -226,6 +226,13 @@ window.__ModuleLoader__.load({
       clearCooldown: '清除冷却',
       clearAll: '全部清除',
       refresh: '刷新',
+      catalogRefresh: '刷新目录',
+      catalogRefreshing: '刷新目录中…',
+      catalogFailed: '目录加载失败',
+      catalogPartial: '部分 provider 未能列出模型；其余 provider 照常可用。',
+      catalogStale: '这次刷新失败，显示的是上一次成功的目录。',
+      requestTimeout: '请求超时（10 秒）；请检查网络连接或宿主是否仍在运行。',
+      sessionExpired: '登录状态已失效。请重新加载页面，必要时重新授权后再试。',
     tryOnce: '试一次',
     tryOk: '打通',
     tryFailed: '未打通',
@@ -363,6 +370,13 @@ window.__ModuleLoader__.load({
       clearCooldown: 'Clear cooldown',
       clearAll: 'Clear all',
       refresh: 'Refresh',
+      catalogRefresh: 'Refresh catalog',
+      catalogRefreshing: 'Refreshing catalog…',
+      catalogFailed: 'Catalog failed to load',
+      catalogPartial: 'Some providers failed to list their models; the rest are still available.',
+      catalogStale: 'This refresh failed; showing the last successful catalog.',
+      requestTimeout: 'Request timed out after 10 seconds; check the network connection or whether the host is still running.',
+      sessionExpired: 'Your session has expired. Reload the page and sign in again if asked.',
     tryOnce: 'Try once',
     tryOk: 'worked',
     tryFailed: 'failed',
@@ -451,12 +465,33 @@ window.__ModuleLoader__.load({
       tableWrap: { overflowX: 'auto' },
     }
 
-    async function api(path, init) {
-      const response = await fetch(path, {
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        cache: 'no-store',
-        ...init,
-      })
+    /** How long one settings request may stay unanswered before the page gives up. */
+    const API_TIMEOUT_MS = 10_000
+
+    async function api(path, init, t) {
+      const translate = typeof t === 'function' ? t : (key) => key
+      const controller = typeof AbortController === 'function' ? new AbortController() : undefined
+      const timer =
+        controller === undefined ? undefined : setTimeout(() => controller.abort(), API_TIMEOUT_MS)
+      let response
+      try {
+        response = await fetch(path, {
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          cache: 'no-store',
+          ...init,
+          ...(controller === undefined ? {} : { signal: controller.signal }),
+        })
+      } catch (failure) {
+        const timedOut = controller?.signal.aborted === true
+        const error = new Error(
+          timedOut ? translate('requestTimeout') : failure?.message || translate('unavailable'),
+        )
+        error.status = 0
+        error.timedOut = timedOut
+        throw error
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+      }
       let body = {}
       try {
         body = await response.json()
@@ -464,7 +499,11 @@ window.__ModuleLoader__.load({
         body = {}
       }
       if (!response.ok) {
-        const error = new Error(body?.error || `HTTP ${response.status}`)
+        const error = new Error(
+          response.status === 401 || response.status === 403
+            ? translate('sessionExpired')
+            : body?.error || `HTTP ${response.status}`,
+        )
         error.status = response.status
         error.body = body
         throw error
@@ -1433,6 +1472,8 @@ window.__ModuleLoader__.load({
       const [revision, setRevision] = useState(undefined)
       const [status, setStatus] = useState(null)
       const [catalog, setCatalog] = useState({ providers: [] })
+      const [catalogError, setCatalogError] = useState('')
+      const [catalogBusy, setCatalogBusy] = useState(false)
       const [tab, setTab] = useState('routes')
       const [busy, setBusy] = useState(false)
       const [dirty, setDirty] = useState(false)
@@ -1481,31 +1522,60 @@ window.__ModuleLoader__.load({
         }, 3500)
       }
 
+      /**
+       * The provider catalog is a convenience for the pickers, not the page
+       * itself: fetch it separately so a slow or broken third-party provider
+       * only costs the model lists, never the whole settings page.
+       */
+      async function loadCatalog({ refresh = false } = {}) {
+        setCatalogError('')
+        setCatalogBusy(true)
+        try {
+          const cat = await api(
+            refresh ? '/api/autorouter/catalog?refresh=1' : '/api/autorouter/catalog',
+            undefined,
+            t,
+          )
+          if (alive.current) setCatalog(cat)
+        } catch (failure) {
+          if (alive.current) setCatalogError(failure.message || t('catalogFailed'))
+        } finally {
+          if (alive.current) setCatalogBusy(false)
+        }
+      }
+
       async function load({ keepDraft = false } = {}) {
         setLoading(true)
         setError('')
+        setCatalogError('')
+        let state
         try {
-          const [state, cat] = await Promise.all([api('/api/autorouter/state'), api('/api/autorouter/catalog')])
-          if (!alive.current) return
-          setStatus(state.status ?? null)
-          setRevision(state.revision)
-          setServerConfig(state.config)
-          if (!keepDraft) {
-            setDraft(state.config)
-            setDirty(false)
-            setJsonText(JSON.stringify(state.config, null, 2))
-          }
-          setCatalog(cat)
+          state = await api('/api/autorouter/state', undefined, t)
         } catch (failure) {
-          if (alive.current) setError(failure.message || t('unavailable'))
-        } finally {
-          if (alive.current) setLoading(false)
+          if (alive.current) {
+            setError(failure.message || t('unavailable'))
+            setLoading(false)
+          }
+          return
         }
+        if (!alive.current) return
+        // Render the saved configuration first, then let the catalog arrive (or
+        // fail) on its own: the page is usable as soon as the state is here.
+        setStatus(state.status ?? null)
+        setRevision(state.revision)
+        setServerConfig(state.config)
+        if (!keepDraft) {
+          setDraft(state.config)
+          setDirty(false)
+          setJsonText(JSON.stringify(state.config, null, 2))
+        }
+        setLoading(false)
+        await loadCatalog()
       }
 
       async function refreshStatus() {
         try {
-          const state = await api('/api/autorouter/state')
+          const state = await api('/api/autorouter/state', undefined, t)
           if (!alive.current) return
           setStatus(state.status ?? null)
         } catch {
@@ -1522,7 +1592,7 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setError('')
         try {
-          const result = await api('/api/autorouter/try', { method: 'POST', body: JSON.stringify({}) })
+          const result = await api('/api/autorouter/try', { method: 'POST', body: JSON.stringify({}) }, t)
           if (!alive.current) return
           if (result.ok) flash(`${t('tryOk')} · ${result.ms}ms · ${result.route ?? result.profile}`)
           else setError(`${t('tryFailed')}: ${result.error ?? result.reason ?? ''}`)
@@ -1606,7 +1676,11 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setError('')
         try {
-          const body = await api('/api/autorouter/config', { method: 'PUT', body: JSON.stringify({ value: draft, revision }) })
+          const body = await api(
+            '/api/autorouter/config',
+            { method: 'PUT', body: JSON.stringify({ value: draft, revision }) },
+            t,
+          )
           if (!alive.current) return
           setRevision(body.revision)
           setServerConfig(body.config)
@@ -1710,10 +1784,11 @@ window.__ModuleLoader__.load({
         const key = `${profileTarget.id}::${entry.provider}/${entry.model}`
         setProbes((previous) => ({ ...previous, [key]: { busy: true } }))
         try {
-          const result = await api('/api/autorouter/probe', {
-            method: 'POST',
-            body: JSON.stringify({ provider: entry.provider, model: entry.model }),
-          })
+          const result = await api(
+            '/api/autorouter/probe',
+            { method: 'POST', body: JSON.stringify({ provider: entry.provider, model: entry.model }) },
+            t,
+          )
           if (!alive.current) return
           setProbes((previous) => ({
             ...previous,
@@ -1727,7 +1802,11 @@ window.__ModuleLoader__.load({
 
       async function clearCooldown(key) {
         try {
-          await api('/api/autorouter/cooldown', { method: 'POST', body: JSON.stringify(key ? { key } : {}) })
+          await api(
+            '/api/autorouter/cooldown',
+            { method: 'POST', body: JSON.stringify(key ? { key } : {}) },
+            t,
+          )
           refreshStatus()
         } catch (failure) {
           setError(failure.message)
@@ -1783,6 +1862,15 @@ window.__ModuleLoader__.load({
         ),
         error ? h('div', { className: 'ar-banner err', role: 'alert' }, error) : null,
         notice ? h('div', { className: 'ar-banner ok' }, notice) : null,
+        catalogError
+          ? h(
+              'div',
+              { key: 'catalog-error', className: 'ar-banner err', role: 'alert' },
+              `${t('catalogFailed')}: ${catalogError}`,
+            )
+          : null,
+        catalog?.partial ? h('div', { key: 'catalog-partial', className: 'ar-banner info' }, t('catalogPartial')) : null,
+        catalog?.stale ? h('div', { key: 'catalog-stale', className: 'ar-banner info' }, t('catalogStale')) : null,
         h(Tabs, { tab, t, onTab: switchTab }),
 
         tab === 'routes'
@@ -1793,7 +1881,26 @@ window.__ModuleLoader__.load({
                 'div',
                 { className: 'ar-row' },
                 h('span', { className: 'ar-hint' }, t('routesHint')),
-                h('span', { style: S.right }, h('button', { className: 'ar-btn', type: 'button', onClick: addProfile }, `+ ${t('addProfile')}`)),
+                h(
+                  'span',
+                  { style: S.right },
+                  h(
+                    'button',
+                    {
+                      key: 'refresh-catalog',
+                      className: 'ar-btn',
+                      type: 'button',
+                      disabled: catalogBusy,
+                      onClick: () => loadCatalog({ refresh: true }),
+                    },
+                    catalogBusy ? t('catalogRefreshing') : t('catalogRefresh'),
+                  ),
+                  h(
+                    'button',
+                    { key: 'add-profile', className: 'ar-btn', type: 'button', onClick: addProfile },
+                    `+ ${t('addProfile')}`,
+                  ),
+                ),
               ),
               profiles.length === 0
                 ? h('div', { className: 'ar-empty' }, h('div', { className: 'ar-hint' }, t('noProfiles')))

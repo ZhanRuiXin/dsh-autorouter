@@ -4,7 +4,7 @@
 
 **一个 DSH 插件：把你已经登记过的 provider 与 model 收成一个 provider，后面挂一条回退链。**
 
-**版本 0.4.1** · **更新于 2026-11-30**
+**版本 0.4.2** · **更新于 2026-11-30**
 
 <p align="center"><a href="../README.md">English</a> · <strong>简体中文</strong></p>
 
@@ -62,7 +62,7 @@ AutoRouter 以 DSH bundle 发行，npm 包名 `dsh-autorouter`。
 ### 从 DSH 插件页安装
 
 1. 打开 **设置 → 插件**，点 **添加**。
-2. 粘贴安装说明：npm 包用 `dsh-autorouter@0.4.1`，钉住源码用 `github:ZhanRuiXin/dsh-autorouter#v0.4.1`，本地检出用 `link:/absolute/path/to/dsh-autorouter`。
+2. 粘贴安装说明：npm 包用 `dsh-autorouter@0.4.2`，钉住源码用 `github:ZhanRuiXin/dsh-autorouter#v0.4.2`，本地检出用 `link:/absolute/path/to/dsh-autorouter`。
 3. **重启 DSH。** 宿主侧在启动时注册适配器与 HTTP 路由，客户端侧随页面加载。
 4. 打开 **设置 → AutoRouter**，新建档位，把你要的路由加进链。
 
@@ -75,7 +75,7 @@ dsh plugin add dsh-autorouter@0.2.1
 钉住源码而不是 registry：
 
 ```text
-dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.1
+dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.2
 ```
 
 > 这是 profile 级 bundle：装进一个 profile 不会在另一个里启用，设置页也只出现在启用了这一行的 profile 里。
@@ -86,7 +86,7 @@ dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.1
 
 1. **+ 新建档位** —— 档位 id 就是模型 id（`auto` → `AutoRouter / auto`）。
 2. **添加路由** —— 从已登记的 provider 与模型里挑。要几条就加几条，卡片里的顺序就是尝试顺序。
-3. **保存**。头部版本行应显示 `host v0.4.1`；如果显示宿主没有报告版本，说明 DSH 还在跑旧进程。
+3. **保存**。头部版本行应显示 `host v0.4.2`；如果显示宿主没有报告版本，说明 DSH 还在跑旧进程。
 4. 在实时状态页点 **试一次**：它通过 `autorouter/<档位>` 真发一条极小请求，返回命中的路由、耗时与文本。
 5. 在模型选择器里选 `AutoRouter / <档位>`，或把 `agent-default-model` 指到 `{ "provider": "autorouter", "model": "auto" }`。
 
@@ -149,6 +149,8 @@ deepseek-offpeak   00:30–08:30、22:00–23:30   先走 deepseek-account/*，�
 - **JSON** —— 完整配置，可直接改，应用后回填表单。
 
 **保存** 随时可点，返回的是真正写进去的那份配置，随后再用服务器刷新页面。**撤销** 是保存的本地逆运算：丢弃未保存的改动、回到上次保存的配置，不发请求。写入走 `settings.replace(ns, value, revision)`，一个过期的标签页会拿到 `409`，而不是覆盖别人刚保存的内容。
+
+设置页先读回保存的配置，再单独加载 provider 目录：某个 provider 列模型慢只影响选择器，页面仍然可编辑，并会说明目录缺了哪一部分。**刷新目录** 会强制重建一次；部分结果会标注出来，强制刷新失败时回退到上一份成功的目录，而不是让整页失败。
 
 ## 设置存在哪里
 

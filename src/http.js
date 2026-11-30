@@ -9,6 +9,10 @@
 import { ENTRY_ID, PROVIDER_ID, matchSettingsEntry, normalizeConfig } from './config.js'
 
 const MAX_BODY = 2 * 1024 * 1024
+/** How long one provider may take to answer `listModels` in the catalog. */
+const DEFAULT_CATALOG_TIMEOUT_MS = 2500
+/** How long a built catalog may be served before a default request rebuilds it. */
+const CATALOG_TTL_MS = 30_000
 
 function json(res, status, body) {
   const text = JSON.stringify(body)
@@ -53,6 +57,31 @@ function redact(config) {
   return { ...config, service: { ...service, token: '', hasToken: typeof token === 'string' && token !== '' } }
 }
 
+/**
+ * `listModels` is a third-party call with no bound of its own: one provider
+ * that never answers used to hold the whole settings page hostage. Resolve to
+ * an empty model list plus an error marker when it fails or runs too long;
+ * the timer is cleared on every path so a fast answer leaves no pending timer.
+ */
+function listModelsWithin(llm, id, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (outcome) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(outcome)
+    }
+    const timer = setTimeout(() => finish({ models: [], error: `timeout after ${timeoutMs}ms` }), timeoutMs)
+    Promise.resolve()
+      .then(() => llm.listModels(id))
+      .then(
+        (models) => finish({ models: Array.isArray(models) ? models : [] }),
+        (error) => finish({ models: [], error: error?.message ?? String(error) }),
+      )
+  })
+}
+
 export function installRoutes(deps) {
   const { webServer, version, getConfig, getSettings, getLlm, getState, getSelection, onConfigSaved, onConfigWritten, logger } = deps
   let catalogCache
@@ -73,26 +102,29 @@ export function installRoutes(deps) {
     return []
   }
 
-  async function buildCatalog(force = false) {
+  async function buildCatalog(force = false, { timeoutMs = DEFAULT_CATALOG_TIMEOUT_MS } = {}) {
     const now = Date.now()
-    if (!force && catalogCache !== undefined && now - catalogCache.at < 30_000) return catalogCache.value
+    if (!force && catalogCache !== undefined && now - catalogCache.at < CATALOG_TTL_MS) return catalogCache.value
     const llm = getLlm()
-    if (llm === undefined) return { at: now, providers: [] }
+    if (llm === undefined) return { at: now, providers: [], partial: false }
+    const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_CATALOG_TIMEOUT_MS
     const listed = await providerDirectory(llm)
+    let partial = false
     const providers = await Promise.all(
       listed.map(async (provider) => {
         const id = typeof provider?.id === 'string' ? provider.id : provider?.provider
         if (typeof id !== 'string' || id === '' || id === PROVIDER_ID) return undefined
-        let models = []
-        try {
-          models = await Promise.resolve(llm.listModels(id))
-        } catch {
-          models = []
+        // One provider per isolated call, all in parallel: the catalog waits at
+        // most one timeout, not the sum of every slow provider.
+        const outcome = await listModelsWithin(llm, id, bounded)
+        if (outcome.error !== undefined) {
+          partial = true
+          logger?.debug?.(`llm-autorouter: listModels(${id}) failed: ${outcome.error}`)
         }
         return {
           id,
           name: typeof provider.name === 'string' ? provider.name : typeof provider.displayName === 'string' ? provider.displayName : id,
-          models: (Array.isArray(models) ? models : [])
+          models: outcome.models
             .map((model) => ({
               id: model.id,
               name: typeof model.name === 'string' ? model.name : model.id,
@@ -102,7 +134,7 @@ export function installRoutes(deps) {
         }
       }),
     )
-    const value = { at: now, providers: providers.filter((provider) => provider !== undefined) }
+    const value = { at: now, providers: providers.filter((provider) => provider !== undefined), partial }
     catalogCache = { at: now, value }
     return value
   }
@@ -207,8 +239,26 @@ export function installRoutes(deps) {
       auth: 'required',
       handler: async (req, res) => {
         if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' })
-        const catalog = await buildCatalog(true)
-        json(res, 200, catalog)
+        let refresh = false
+        try {
+          const url = new URL(req.url ?? '/api/autorouter/catalog', 'http://127.0.0.1')
+          refresh = url.searchParams.get('refresh') === '1'
+        } catch {
+          refresh = false
+        }
+        try {
+          const catalog = await buildCatalog(refresh, { timeoutMs: deps.catalogTimeoutMs })
+          json(res, 200, catalog)
+        } catch (error) {
+          // A refresh may fail after a good catalog is already cached: serve
+          // that copy rather than turning the settings page into a 500.
+          logger?.warn?.(`llm-autorouter: catalog build failed: ${error.message}`)
+          const body =
+            catalogCache === undefined
+              ? { at: Date.now(), providers: [], partial: true, error: error.message }
+              : { ...catalogCache.value, stale: true }
+          json(res, 200, body)
+        }
       },
     },
     {

@@ -14,6 +14,7 @@ import test from 'node:test'
 
 register(new URL('./stubs/hooks.mjs', import.meta.url))
 const plugin = await import('../index.js')
+const { installRoutes } = await import('../src/http.js')
 
 const ENTRY_ID = 'llm-autorouter'
 const PROVIDER_ID = 'autorouter'
@@ -216,12 +217,48 @@ function fakeReq(method, body) {
   return req
 }
 
-async function call(harness, path, { method = 'GET', body } = {}) {
+async function call(harness, path, { method = 'GET', body, url } = {}) {
   const route = harness.routes.get(path)
   assert.ok(route, `route ${path} is registered`)
   const res = fakeRes()
-  await route.handler(fakeReq(method, body), res)
+  const req = fakeReq(method, body)
+  req.url = url ?? path
+  await route.handler(req, res)
   return { status: res.status, body: res.body === '' ? undefined : JSON.parse(res.body) }
+}
+
+/**
+ * A route harness of its own, so a test can inject the catalog timeout the
+ * plugin normally reads from its default. The state route is installed too,
+ * because the point is that it stays independent of the catalog.
+ */
+function makeRouteHarness({ timeoutMs, providers, listModels, getLlm } = {}) {
+  const routes = new Map()
+  const llm = {
+    listProviders: () => providers ?? [],
+    listModels: listModels ?? (async (id) => [{ id: `${id}-model`, name: id }]),
+  }
+  installRoutes({
+    webServer: {
+      register(route) {
+        routes.set(route.path, route)
+        return () => routes.delete(route.path)
+      },
+    },
+    version: VERSION,
+    getConfig: () => ({ enabled: true, profiles: [], gateway: {}, service: { token: '' } }),
+    getSettings: () => undefined,
+    getLlm: getLlm ?? (() => llm),
+    getState: () => ({
+      cooldowns: new Map(),
+      clearCooldown() {},
+      snapshot: () => ({ version: VERSION, routes: [], stats: {}, sessions: [] }),
+    }),
+    getSelection: () => ({ at: 0, entryId: ENTRY_ID, profiles: {} }),
+    logger: { info() {}, warn() {}, debug() {}, error() {} },
+    catalogTimeoutMs: timeoutMs,
+  })
+  return { routes, llm }
 }
 
 test('apply registers one provider, one default virtual model and seven routes', async () => {
@@ -421,4 +458,76 @@ test('catalog, probe and cooldown answer from the live llm runtime', async () =>
   assert.equal(selection.body.entryId, ENTRY_ID)
   assert.ok(Array.isArray(selection.body.profiles.auto.candidates))
   assert.ok(selection.body.profiles.auto.candidates.length > 0)
+})
+
+test('a provider that never answers listModels cannot hold or fail the catalog', async () => {
+  let calls = 0
+  const catalog = makeRouteHarness({
+    timeoutMs: 10,
+    providers: [{ id: 'fast', name: 'Fast' }, { id: 'hung' }, { id: PROVIDER_ID }],
+    listModels(provider) {
+      calls += 1
+      if (provider === 'hung') return new Promise(() => {})
+      return Promise.resolve([{ id: 'fast-model', name: 'Fast model' }])
+    },
+  })
+  const started = Date.now()
+  const result = await call(catalog, '/api/autorouter/catalog')
+  const elapsed = Date.now() - started
+
+  assert.equal(result.status, 200)
+  assert.equal(result.body.partial, true, 'a timed-out provider marks the catalog partial')
+  assert.deepEqual(
+    result.body.providers.map((provider) => provider.id),
+    ['fast', 'hung'],
+    'a timed-out provider still appears, with no models',
+  )
+  assert.deepEqual(result.body.providers[0].models.map((model) => model.id), ['fast-model'])
+  assert.deepEqual(result.body.providers[1].models, [], 'the timed-out provider contributes no models')
+  assert.ok(!result.body.providers.some((provider) => provider.id === PROVIDER_ID), 'the router never lists itself')
+  assert.ok(elapsed < 1000, `the catalog must return on one short timeout, took ${elapsed}ms`)
+  assert.ok(calls >= 2, 'both providers were asked once')
+
+  // The state route never waits for the catalog.
+  const stateStarted = Date.now()
+  const state = await call(catalog, '/api/autorouter/state')
+  assert.equal(state.status, 200)
+  assert.ok(Date.now() - stateStarted < 1000, 'state must stay independent of the catalog')
+
+  // A default read is served from cache now, so a second open does no work.
+  const cached = await call(catalog, '/api/autorouter/catalog')
+  assert.equal(cached.status, 200)
+  assert.equal(cached.body.partial, true)
+  assert.deepEqual(cached.body.providers.map((provider) => provider.id), ['fast', 'hung'])
+  assert.equal(calls, 2, 'the default catalog read is cached')
+
+  // Only an explicit refresh asks the providers again.
+  const refreshed = await call(catalog, '/api/autorouter/catalog', { url: '/api/autorouter/catalog?refresh=1' })
+  assert.equal(refreshed.status, 200)
+  assert.equal(refreshed.body.partial, true)
+  assert.equal(calls, 4, '?refresh=1 bypasses the cache')
+})
+
+test('a failed force refresh falls back to the last cached catalog instead of a 500', async () => {
+  let llmCalls = 0
+  const catalog = makeRouteHarness({
+    timeoutMs: 10,
+    providers: [{ id: 'fast', name: 'Fast' }],
+    listModels: async () => [{ id: 'fast-model' }],
+    getLlm() {
+      llmCalls += 1
+      if (llmCalls > 1) throw new Error('llm runtime went away')
+      return catalog.llm
+    },
+  })
+
+  const first = await call(catalog, '/api/autorouter/catalog')
+  assert.equal(first.status, 200)
+  assert.equal(first.body.stale, undefined)
+  assert.deepEqual(first.body.providers.map((provider) => provider.id), ['fast'])
+
+  const refreshed = await call(catalog, '/api/autorouter/catalog', { url: '/api/autorouter/catalog?refresh=1' })
+  assert.equal(refreshed.status, 200, 'a failed refresh must not turn into a 500')
+  assert.equal(refreshed.body.stale, true, 'the last good catalog is marked stale')
+  assert.deepEqual(refreshed.body.providers.map((provider) => provider.id), ['fast'], 'the cached models survive')
 })

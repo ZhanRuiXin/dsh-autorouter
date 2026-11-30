@@ -135,6 +135,8 @@ const SETTINGS_STATE = [
   { kind: 'value', initial: undefined, value: 7 }, // revision
   { kind: 'value', initial: null, value: STATUS }, // status
   { kind: 'value', initial: { providers: [] }, value: CATALOG }, // catalog
+  { kind: 'value', initial: '', value: '' }, // catalogError
+  { kind: 'value', initial: false, value: false }, // catalogBusy
   { kind: 'value', initial: 'routes', value: 'routes' }, // tab  (overridden per render)
   { kind: 'value', initial: false, value: false }, // busy
   { kind: 'value', initial: false, value: false }, // dirty
@@ -149,6 +151,7 @@ function makeReact() {
   let scenario = []
   let slot = 0
   let active = false
+  const effects = []
   // Child components render inside their own hook scope: nothing is asserted
   // there, but a test may pin one child's initial state (the chain editor opens
   // on the "default" tab otherwise, so a window tab would never render).
@@ -182,7 +185,9 @@ function makeReact() {
   return {
     createElement,
     useState,
-    useEffect: () => {},
+    useEffect: (callback) => {
+      if (active) effects.push(callback)
+    },
     useRef: (initial) => ({ current: initial }),
     // helpers for the driver
     begin(activeScenario) {
@@ -200,6 +205,7 @@ function makeReact() {
     endChild() {
       childStack.pop()
     },
+    effects: () => effects,
     override(name, values) {
       overrides[name] = values
     },
@@ -208,7 +214,7 @@ function makeReact() {
 
 // ---- loading the bundle ---------------------------------------------------
 
-function loadBundle() {
+function loadBundle({ fetch: fetchImpl = async () => ({ json: async () => ({}) }) } = {}) {
   const code = fs.readFileSync(bundle, 'utf8')
   const styles = []
   const slots = { section: [], icon: [] }
@@ -255,7 +261,7 @@ function loadBundle() {
     clearTimeout,
     setInterval,
     clearInterval,
-    fetch: async () => ({ json: async () => ({}) }),
+    fetch: fetchImpl,
     console,
     // captured for the assertions
     __styles: styles,
@@ -406,7 +412,7 @@ const hasClassList = (names) => (node) => {
 
 let localeSink = undefined
 
-function setup() {
+function setup({ fetch } = {}) {
   const react = makeReact()
   const dict = {}
   const locales = {}
@@ -416,7 +422,7 @@ function setup() {
     Object.assign(dict, tables.zh ?? {})
     Object.assign(locales, tables)
   }
-  const { slots, styles, document } = loadBundle()(react)
+  const { slots, styles, document } = loadBundle({ fetch })(react)
   const section = slots.section[0]
   assert.ok(section, 'settings.section must be registered')
   const icon = slots.icon[0]
@@ -424,18 +430,57 @@ function setup() {
   return { react, slots, styles, document, section, icon, dict, locales }
 }
 
-function renderPage(setupResult, { tab = 'routes', collapsed = [], scheme = 'light', dirty = false, config = CONFIG } = {}) {
+function settingsScenario(overrides = {}) {
   const scenario = SETTINGS_STATE.map((spec) => ({ ...spec }))
-  scenario[3].value = config
-  scenario[4].value = config
-  scenario[8].value = tab
-  scenario[10].value = dirty
-  scenario[14].value = scheme
-  scenario[15].value = new Set(collapsed)
+  for (const [index, value] of Object.entries(overrides)) scenario[index].value = value
+  return scenario
+}
+
+function renderWithScenario(setupResult, scenario) {
   const page = setupResult.section.component
   const t = (key) => key
   const tree = render(createElement(page, { t, close: () => {} }), setupResult.react, scenario)
   return { tree, t, scenario }
+}
+
+function renderPage(
+  setupResult,
+  { tab = 'routes', collapsed = [], scheme = 'light', dirty = false, config = CONFIG, catalog = CATALOG } = {},
+) {
+  const scenario = settingsScenario({
+    3: config,
+    4: config,
+    7: catalog,
+    10: tab,
+    12: dirty,
+    16: scheme,
+    17: new Set(collapsed),
+  })
+  return renderWithScenario(setupResult, scenario)
+}
+
+const response = (body, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  json: async () => body,
+})
+
+/** Let the client's promise chain finish; the fetch double resolves immediately. */
+async function settle(rounds = 8) {
+  for (let index = 0; index < rounds; index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+}
+
+/** Apply every setter the rendered body recorded, in call order. */
+function applyRecordedUpdates(scenario) {
+  for (const spec of scenario) {
+    for (const update of spec.sets ?? []) {
+      spec.value = typeof update === 'function' ? update(spec.value) : update
+    }
+    spec.sets = []
+  }
+  return scenario
 }
 
 test('the routes tab renders one card per profile, without the status card', () => {
@@ -695,4 +740,102 @@ test('the nav icon renders a 24-unit svg that inherits the current colour', () =
   assert.equal(icon.props.stroke, 'currentColor')
   assert.equal(icon.props.width, 16)
   assert.equal(icon.props.children.length, 8, 'three terminals, one source and four paths')
+})
+
+test('a rejected catalog leaves the profile cards usable, with only a local notice', async () => {
+  const calls = []
+  const stateBody = { revision: 7, config: CONFIG, status: STATUS }
+  const setupResult = setup({
+    fetch: async (url) => {
+      calls.push(url)
+      if (url === '/api/autorouter/state') return response(stateBody)
+      if (url === '/api/autorouter/catalog') return response({ error: 'catalog unavailable' }, 503)
+      throw new Error(`unexpected request ${url}`)
+    },
+  })
+  const scenario = settingsScenario({
+    0: true,
+    3: null,
+    4: null,
+    5: undefined,
+    6: null,
+    7: { providers: [] },
+  })
+  const initial = renderWithScenario(setupResult, scenario)
+  assert.ok(text(initial.tree).includes('loading'), 'the first paint is the loading line')
+
+  assert.equal(setupResult.react.effects().length, 3, 'theme, load and status polling')
+  setupResult.react.effects()[1]()
+  await settle()
+  applyRecordedUpdates(scenario)
+
+  assert.equal(scenario[0].value, false, 'loading is cleared once /state answered')
+  assert.equal(scenario[1].value, '', 'a catalog failure must not set the page error')
+  assert.equal(scenario[3].value, CONFIG, 'the saved configuration is rendered')
+  assert.ok(scenario[8].value.startsWith('catalog'), 'the failure is kept as a catalog-local message')
+
+  const page = renderWithScenario(setupResult, scenario)
+  assert.equal(findAll(page.tree, hasClass('ar-card')).length, 1, 'the profile card still renders')
+  assert.equal(findAll(page.tree, hasClassList(['ar-entry'])).length, 2, 'the chain is still editable')
+  assert.ok(text(page.tree).includes('catalogFailed'), 'the page says the catalog is what failed')
+  assert.equal(findAll(page.tree, (node) => node.type === 'button' && text(node) === 'retry').length, 0, 'no whole-page retry state')
+})
+
+test('a rejected state read is the only whole-page failure', async () => {
+  const calls = []
+  const setupResult = setup({
+    fetch: async (url) => {
+      calls.push(url)
+      if (url === '/api/autorouter/state') return response({ error: 'unauthorized' }, 401)
+      throw new Error(`the catalog must not be requested after a state failure (${url})`)
+    },
+  })
+  const scenario = settingsScenario({ 0: true, 3: null, 4: null, 5: undefined, 6: null })
+  renderWithScenario(setupResult, scenario)
+
+  setupResult.react.effects()[1]()
+  await settle()
+  applyRecordedUpdates(scenario)
+
+  assert.equal(scenario[0].value, false, 'loading is cleared after the failure')
+  assert.equal(scenario[1].value, 'sessionExpired', '401 becomes readable text, not "HTTP 401"')
+  assert.equal(scenario[3].value, null, 'no draft means the page stays in its failure state')
+  assert.deepEqual(calls, ['/api/autorouter/state'], 'the catalog is not even tried')
+
+  const page = renderWithScenario(setupResult, scenario)
+  assert.equal(findAll(page.tree, hasClass('ar-card')).length, 0, 'the page cannot render cards without state')
+  assert.ok(text(page.tree).includes('unavailable'), 'the whole-page failure is shown')
+  assert.ok(text(page.tree).includes('sessionExpired'), 'with the readable 401 message')
+  assert.equal(findAll(page.tree, (node) => node.type === 'button' && text(node) === 'retry').length, 1)
+})
+
+test('a partial or stale catalog says so and offers a forced refresh', () => {
+  const setupResult = setup()
+  const page = renderPage(setupResult, { catalog: { ...CATALOG, partial: true, stale: true } })
+
+  assert.ok(text(page.tree).includes('catalogPartial'), 'a partial catalog explains itself')
+  assert.ok(text(page.tree).includes('catalogStale'), 'a stale fallback says it is stale')
+  const labels = findAll(page.tree, (node) => node.type === 'button').map(text)
+  assert.ok(labels.includes('catalogRefresh'), 'the refresh directory action is available')
+})
+
+test('the refresh directory button bypasses the cache', async () => {
+  const calls = []
+  const setupResult = setup({
+    fetch: async (url) => {
+      calls.push(url)
+      return response({ ...CATALOG, partial: true })
+    },
+  })
+  const page = renderPage(setupResult)
+  const refresh = findAll(page.tree, (node) => node.type === 'button' && text(node) === 'catalogRefresh')[0]
+  assert.ok(refresh, 'the action renders')
+
+  refresh.props.onClick()
+  await settle()
+  applyRecordedUpdates(page.scenario)
+
+  assert.deepEqual(calls, ['/api/autorouter/catalog?refresh=1'], 'the button asks for a forced rebuild')
+  assert.equal(page.scenario[7].value.partial, true, 'the refreshed catalog is installed')
+  assert.equal(page.scenario[9].value, false, 'the button leaves its busy state')
 })
