@@ -446,11 +446,12 @@ function renderWithScenario(setupResult, scenario) {
 
 function renderPage(
   setupResult,
-  { tab = 'routes', collapsed = [], scheme = 'light', dirty = false, config = CONFIG, catalog = CATALOG } = {},
+  { tab = 'routes', collapsed = [], scheme = 'light', dirty = false, config = CONFIG, status = STATUS, catalog = CATALOG } = {},
 ) {
   const scenario = settingsScenario({
     3: config,
     4: config,
+    6: status,
     7: catalog,
     11: tab,
     13: dirty,
@@ -640,6 +641,26 @@ test('the status tab owns the live route table', () => {
   assert.ok(labels.includes('tryOnce'), 'the status card can send one real request through the router')
   assert.ok(text(tree).includes('hostVersionUnknown'), 'the page says so when the host reports no plugin version')
   assert.ok(text(tree).includes('abcdef12'), 'the sticky session is listed')
+})
+
+test('the status tab renders the last error as a single string', () => {
+  const setupResult = setup()
+  const errorOf = (tree) =>
+    findAll(tree, (node) => node.type === 'div' && text(node).startsWith('lastError:'))[0]
+
+  const objectStatus = {
+    ...STATUS,
+    stats: { ...STATUS.stats, lastError: { key: 'a/m', code: 'HTTP_429', status: 429, message: 'rate limited' } },
+  }
+  const objectPage = renderPage(setupResult, { tab: 'status', status: objectStatus })
+  const objectLine = errorOf(objectPage.tree)
+  assert.ok(objectLine, 'an object-shaped error still produces a line')
+  assert.equal(typeof objectLine.props.children[0], 'string', 'the renderer receives text, never the error object')
+
+  const stringStatus = { ...STATUS, stats: { ...STATUS.stats, lastError: 'provider fell over' } }
+  const stringPage = renderPage(setupResult, { tab: 'status', status: stringStatus })
+  const stringLine = errorOf(stringPage.tree)
+  assert.equal(stringLine.props.children[0], 'lastError: provider fell over', 'a string error keeps its text')
 })
 
 test('the policy panel exposes the cooldown cap and the storm probe', () => {

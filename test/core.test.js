@@ -371,3 +371,29 @@ test('matchSettingsEntry resolves the plain and the include-prefixed profile row
   assert.equal(matchSettingsEntry([{ ns: 'llm-fallbacks' }]), undefined)
   assert.equal(matchSettingsEntry(undefined), undefined)
 })
+
+test('the state snapshot flattens a structured last error into one line', () => {
+  const state = new RouterState({ now: () => NOW })
+  const config = { profiles: [] }
+
+  state.setLastError({ key: 'a/m', code: 'HTTP_429', status: 429, message: 'rate limited', at: NOW })
+  const snapshot = state.snapshot(config)
+  assert.equal(typeof snapshot.stats.lastError, 'string')
+  assert.equal(snapshot.stats.lastError, 'a/m → HTTP_429 429 · rate limited')
+  assert.deepEqual(
+    state.stats.lastError,
+    { key: 'a/m', code: 'HTTP_429', status: 429, message: 'rate limited', at: NOW },
+    'the snapshot must not rewrite the retained object',
+  )
+
+  state.setLastError('plain failure')
+  assert.equal(state.snapshot(config).stats.lastError, 'plain failure', 'a string is passed through unchanged')
+
+  state.setLastError({ key: 'a/m', code: 'X', message: 'm'.repeat(300) })
+  const truncated = state.snapshot(config).stats.lastError
+  assert.equal(typeof truncated, 'string')
+  assert.equal(truncated.length, 200, 'a long message is cut to 200 characters')
+
+  state.setLastError(undefined)
+  assert.equal(state.snapshot(config).stats.lastError, undefined)
+})

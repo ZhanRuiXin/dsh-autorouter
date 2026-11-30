@@ -8,6 +8,23 @@ import { entryKey } from './config.js'
 
 const HOUR = 60 * 60 * 1000
 
+/**
+ * The settings page puts the last failure into one text line, so a structured
+ * error must become a string here rather than reaching React as an object.
+ * The stored value stays untouched: only the snapshot is flattened.
+ */
+function formatLastError(value) {
+  if (value === undefined) return undefined
+  if (typeof value === 'string') return value
+  if (value !== null && typeof value === 'object') {
+    const code = value.code ?? ''
+    const status = value.status ? ` ${value.status}` : ''
+    const message = value.message ? ` · ${value.message}` : ''
+    return `${value.key ?? '?'} → ${code}${status}${message}`.slice(0, 200)
+  }
+  return String(value)
+}
+
 export class RouterState {
   constructor({ now = Date.now, maxSessions = 1024 } = {}) {
     this.now = now
@@ -157,7 +174,7 @@ export class RouterState {
     }
     return {
       at: now,
-      stats: { ...this.stats },
+      stats: { ...this.stats, lastError: formatLastError(this.stats.lastError) },
       routes,
       sessions: [...this.sessions].map(([sessionId, record]) => ({
         sessionId,

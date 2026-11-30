@@ -215,6 +215,7 @@ window.__ModuleLoader__.load({
     hostVersionHint: '页面与新宿主一致；版本不一致说明宿主还没重启',
     hostVersionUnknown: '宿主没有报告版本，说明运行的还是旧代码',
       lastRoute: '最近路由',
+      lastError: '最近错误',
       noSessions: '当前没有固定会话',
       session: '会话',
       age: '距今',
@@ -360,6 +361,7 @@ window.__ModuleLoader__.load({
     hostVersionHint: 'page and host agree; a mismatch means the host was not restarted',
     hostVersionUnknown: 'the host reports no version, so it is still running the old code',
       lastRoute: 'Last route',
+      lastError: 'Last error',
       noSessions: 'No pinned sessions',
       session: 'Session',
       age: 'age',
@@ -1958,7 +1960,13 @@ window.__ModuleLoader__.load({
                   `${t('stats')}: ${num(stats.attempts)} / ${num(stats.successes)} / ${num(stats.failures)} / ${num(stats.switches)}`,
                   stats.lastRoute ? ` · ${t('lastRoute')}: ${stats.lastRoute}` : '',
                 ),
-                stats.lastError ? h('div', { className: 'ar-hint', style: { color: '#e5484d' } }, stats.lastError) : null,
+                stats.lastError
+                  ? h(
+                      'div',
+                      { className: 'ar-hint', style: { color: '#e5484d' } },
+                      `${t('lastError')}: ${typeof stats.lastError === 'string' ? stats.lastError : String(stats.lastError)}`,
+                    )
+                  : null,
                 status?.version
                   ? h('div', { className: 'ar-hint' }, `host v${status.version} · ${t('hostVersionHint')}`)
                   : h('div', { className: 'ar-hint' }, t('hostVersionUnknown')),

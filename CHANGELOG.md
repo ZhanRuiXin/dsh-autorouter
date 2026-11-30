@@ -26,6 +26,9 @@ Every version below was a working bundle: the suite passes on each tagged commit
 - a new profile starts from the host's default policy instead of inheriting its neighbour's edited one, so
   the trigger error codes and HTTP statuses are already populated when the card first appears. Copy still
   clones the source profile.
+- the live status tab no longer crashes after a failed attempt: the host flattens `stats.lastError` into one
+  readable string in its snapshot, and the page renders that line as text even when an older host sends an
+  object.
 
 ## 0.4.1
 
