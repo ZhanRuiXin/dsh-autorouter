@@ -609,6 +609,31 @@ test('the policy panel exposes the cooldown cap and the storm probe', () => {
   assert.ok(text(tree).includes('chainPasses'), 'a step can be told how many chain passes it may make')
 })
 
+test('the fixed budget input appears only for the fixed policy', () => {
+  const setupResult = setup()
+  const labelsOf = (tree) => findAll(tree, hasClass('ar-label')).map(text)
+  const fieldOf = (tree, label) =>
+    findAll(
+      tree,
+      (node) => hasClass('ar-field')(node) && findAll(node, hasClass('ar-label')).map(text).includes(label),
+    )
+
+  const min = renderPage(setupResult)
+  assert.ok(labelsOf(min.tree).includes('maxTokensPolicy'), 'the budget policy selector renders')
+  assert.equal(labelsOf(min.tree).includes('fixedMaxTokens'), false, 'min hides the unused fixed budget')
+  assert.ok(text(min.tree).includes('fixedMaxTokensHint'), 'the selector says when the fixed value applies')
+  assert.equal(fieldOf(min.tree, 'fixedMaxTokens').length, 0, 'no inert input is left on the page')
+
+  const config = structuredClone(CONFIG)
+  config.profiles[0].policy.maxTokensPolicy = 'fixed'
+  config.profiles[0].policy.fixedMaxTokens = 128000
+  const fixed = renderPage(setupResult, { config })
+  const field = fieldOf(fixed.tree, 'fixedMaxTokens')
+  assert.equal(field.length, 1, 'the fixed policy shows its own input')
+  const input = findAll(field[0], (node) => node.type === 'input')[0]
+  assert.equal(input.props.value, 128000, 'the input edits the stored fixed value')
+})
+
 test('collapsed cards keep their head and drop the body', () => {
   const setupResult = setup()
   const { tree } = renderPage(setupResult, { tab: 'status', collapsed: ['status'] })

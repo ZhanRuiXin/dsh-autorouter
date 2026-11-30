@@ -136,6 +136,33 @@ test('maxTokensPolicy max advertises the largest declared budget', async () => {
   assert.equal(resolved.defaultMaxTokens, 32000)
 })
 
+test('fixedMaxTokens only counts under the fixed policy', async () => {
+  const routes = chainOf([{ provider: 'a', model: 'm' }, { provider: 'b', model: 'n' }])
+
+  // An unused fixed value must not replace what every route actually declared.
+  const same = await resolveProfileInfo(routes, async () => ({ defaultMaxTokens: 256000 }), {
+    maxTokensPolicy: 'min',
+    fixedMaxTokens: 128000,
+  })
+  assert.equal(same.defaultMaxTokens, 256000)
+
+  // Nor may it raise the minimum when it happens to be larger than the routes.
+  const smaller = await resolveProfileInfo(
+    routes,
+    async (provider) => ({ defaultMaxTokens: provider === 'a' ? 8192 : 32000 }),
+    { maxTokensPolicy: 'min', fixedMaxTokens: 128000 },
+  )
+  assert.equal(smaller.defaultMaxTokens, 8192)
+
+  // The max policy reads declarations too; the fixed value stays out of it.
+  const max = await resolveProfileInfo(
+    routes,
+    async (provider) => ({ defaultMaxTokens: provider === 'a' ? 8192 : 32000 }),
+    { maxTokensPolicy: 'max', fixedMaxTokens: 128000 },
+  )
+  assert.equal(max.defaultMaxTokens, 32000)
+})
+
 test('a fixed budget is advertised even when no route declares one', async () => {
   const profile = chainOf([{ provider: 'a', model: 'm' }, { provider: 'b', model: 'n' }])
   const resolved = await resolveProfileInfo(profile, async () => ({ context: { contextWindow: 128000 } }), {

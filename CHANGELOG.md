@@ -19,6 +19,10 @@ Every version below was a working bundle: the suite passes on each tagged commit
   The routes tab gained a **Refresh catalog** button, and a partial catalog is labelled.
 - settings requests now time out after 10 seconds with readable text, and HTTP 401/403 says the
   session expired and asks for a reload/re-authorization instead of showing a bare `HTTP 401`.
+- `policy.fixedMaxTokens` is read only when `maxTokensPolicy` is `fixed`: `min` still advertises the
+  weakest declared route and `max` the largest one, so an unused fixed value can no longer look like
+  an input to the aggregation. The settings page hides the fixed budget input in the other two modes
+  and says on the policy selector that the value applies only to the fixed policy.
 
 ## 0.4.1
 

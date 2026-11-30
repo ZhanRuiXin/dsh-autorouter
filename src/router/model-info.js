@@ -63,16 +63,19 @@ export async function resolveProfileInfo(profile, infoOf, policy = {}) {
   // The advertised single-turn budget is the profile's own choice. `min` keeps
   // the conservative behaviour (the weakest route must survive it); `max` is
   // for a chain where every route can take a long answer; `fixed` publishes one
-  // number even when no route declares anything.
-  const fixedMaxTokens = Math.max(
-    1,
-    Math.floor(
-      typeof policy.fixedMaxTokens === 'number' && Number.isFinite(policy.fixedMaxTokens) ? policy.fixedMaxTokens : 16384,
-    ),
-  )
+  // number even when no route declares anything. `fixedMaxTokens` belongs to
+  // the fixed policy alone, so it is computed inside that branch: an unused
+  // value never sits next to the aggregation and cannot look like an input to it.
   const defaultMaxTokens =
     policy.maxTokensPolicy === 'fixed'
-      ? fixedMaxTokens
+      ? Math.max(
+          1,
+          Math.floor(
+            typeof policy.fixedMaxTokens === 'number' && Number.isFinite(policy.fixedMaxTokens)
+              ? policy.fixedMaxTokens
+              : 16384,
+          ),
+        )
       : declaredMaxTokens.length === 0
         ? undefined
         : policy.maxTokensPolicy === 'max'

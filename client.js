@@ -199,6 +199,7 @@ window.__ModuleLoader__.load({
       maxTokensMax: '全链最大值',
       maxTokensFixed: '固定值',
       fixedMaxTokens: '固定上限（token）',
+      fixedMaxTokensHint: '仅在固定策略下生效',
       triggerCodes: '触发切换的错误码',
       triggerCodesHint: '逗号分隔，例如 AUTH,QUOTA,RATE_LIMIT',
       triggerStatuses: '触发切换的 HTTP 状态',
@@ -343,6 +344,7 @@ window.__ModuleLoader__.load({
       maxTokensMax: 'Chain maximum',
       maxTokensFixed: 'Fixed',
       fixedMaxTokens: 'Fixed budget (tokens)',
+      fixedMaxTokensHint: 'Used only by the fixed policy',
       triggerCodes: 'Trigger error codes',
       triggerCodesHint: 'Comma separated, e.g. AUTH,QUOTA,RATE_LIMIT',
       triggerStatuses: 'Trigger HTTP statuses',
@@ -1254,7 +1256,7 @@ window.__ModuleLoader__.load({
           ),
           h(
             Field,
-            { label: t('maxTokensPolicy') },
+            { label: t('maxTokensPolicy'), hint: t('fixedMaxTokensHint') },
             h(
               'select',
               { className: 'ar-select', value: value.maxTokensPolicy ?? 'min', onChange: (event) => set({ maxTokensPolicy: event.target.value }) },
@@ -1263,18 +1265,20 @@ window.__ModuleLoader__.load({
               h('option', { value: 'fixed' }, t('maxTokensFixed')),
             ),
           ),
-          h(
-            Field,
-            { label: t('fixedMaxTokens') },
-            h('input', {
-              className: 'ar-input num',
-              type: 'number',
-              min: 1,
-              step: 1024,
-              value: value.fixedMaxTokens ?? 16384,
-              onChange: (event) => set({ fixedMaxTokens: Math.max(1, Math.round(num(event.target.value, 16384))) }),
-            }),
-          ),
+          (value.maxTokensPolicy ?? 'min') === 'fixed'
+            ? h(
+                Field,
+                { label: t('fixedMaxTokens') },
+                h('input', {
+                  className: 'ar-input num',
+                  type: 'number',
+                  min: 1,
+                  step: 1024,
+                  value: value.fixedMaxTokens ?? 16384,
+                  onChange: (event) => set({ fixedMaxTokens: Math.max(1, Math.round(num(event.target.value, 16384))) }),
+                }),
+              )
+            : null,
           h(
             Field,
             { label: t('defaultContext') },
