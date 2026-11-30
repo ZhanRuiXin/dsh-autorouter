@@ -62,6 +62,14 @@ export const DEFAULT_POLICY = {
   attemptIdleMs: 0,
   effortPolicy: 'clamp',
   contextPolicy: 'min',
+  /**
+   * How the virtual model aggregates the per-route `defaultMaxTokens` it
+   * advertises: `min` (the weakest route is the safest single-turn budget),
+   * `max` (the whole chain can take a long answer), `fixed` (the operator
+   * names one number in `fixedMaxTokens`).
+   */
+  maxTokensPolicy: 'min',
+  fixedMaxTokens: 16384,
   defaultContextWindow: 128000,
   timezone: 'Asia/Shanghai',
   utcOffsetMinutes: 480,
@@ -200,6 +208,7 @@ function normalizePolicy(raw) {
   const recovery = source.recovery === 'half-open' ? 'half-open' : 'timer'
   const effortPolicy = source.effortPolicy === 'drop' || source.effortPolicy === 'fail' ? source.effortPolicy : 'clamp'
   const contextPolicy = source.contextPolicy === 'fixed' ? 'fixed' : 'min'
+  const maxTokensPolicy = source.maxTokensPolicy === 'max' || source.maxTokensPolicy === 'fixed' ? source.maxTokensPolicy : 'min'
   return {
     sticky: boolean(source.sticky, base.sticky),
     stickinessTtlMs: finiteNumber(source.stickinessTtlMs, base.stickinessTtlMs, { min: 60_000, max: 24 * 60 * 60 * 1000 }),
@@ -221,6 +230,8 @@ function normalizePolicy(raw) {
     attemptIdleMs: Math.floor(finiteNumber(source.attemptIdleMs, base.attemptIdleMs, { min: 0, max: 600_000 })),
     effortPolicy,
     contextPolicy,
+    maxTokensPolicy,
+    fixedMaxTokens: Math.floor(finiteNumber(source.fixedMaxTokens, base.fixedMaxTokens, { min: 1, max: 2_000_000 })),
     defaultContextWindow: Math.floor(finiteNumber(source.defaultContextWindow, base.defaultContextWindow, { min: 8_000, max: 10_000_000 })),
     timezone: text(source.timezone, base.timezone),
     utcOffsetMinutes: Math.floor(finiteNumber(source.utcOffsetMinutes, base.utcOffsetMinutes, { min: -720, max: 840 })),

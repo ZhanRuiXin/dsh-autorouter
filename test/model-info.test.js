@@ -118,6 +118,34 @@ test('a nonsense context window never reaches the host as nonsense', async () =>
   assert.equal(fractional.defaultMaxTokens, 12)
 })
 
+test('the advertised output budget is the chain minimum by default', async () => {
+  const resolved = await resolveProfileInfo(
+    chainOf([{ provider: 'a', model: 'm' }, { provider: 'b', model: 'n' }]),
+    async (provider) => ({ defaultMaxTokens: provider === 'a' ? 8192 : 32000 }),
+    {},
+  )
+  assert.equal(resolved.defaultMaxTokens, 8192)
+})
+
+test('maxTokensPolicy max advertises the largest declared budget', async () => {
+  const resolved = await resolveProfileInfo(
+    chainOf([{ provider: 'a', model: 'm' }, { provider: 'b', model: 'n' }]),
+    async (provider) => ({ defaultMaxTokens: provider === 'a' ? 8192 : 32000 }),
+    { maxTokensPolicy: 'max' },
+  )
+  assert.equal(resolved.defaultMaxTokens, 32000)
+})
+
+test('a fixed budget is advertised even when no route declares one', async () => {
+  const profile = chainOf([{ provider: 'a', model: 'm' }, { provider: 'b', model: 'n' }])
+  const resolved = await resolveProfileInfo(profile, async () => ({ context: { contextWindow: 128000 } }), {
+    maxTokensPolicy: 'fixed',
+    fixedMaxTokens: 16384,
+  })
+  assert.equal(resolved.defaultMaxTokens, 16384)
+  assertHostAccepts('autorouter', 'auto', toModelInfo('autorouter', profile, resolved))
+})
+
 test('a profile without a name still produces a usable model row', async () => {
   const bare = profileOf({ profiles: [{ id: 'plain', name: '   ', chain: [{ provider: 'a', model: 'm' }] }] })
   const resolved = await resolveProfileInfo(bare, async () => undefined, bare.policy)

@@ -23,6 +23,12 @@ Every version below was a working bundle: the suite passes on each tagged commit
   the wait stops at once. `maxSwitches` still caps the attempts across all passes.
 - the recovery selector now offers the two modes that exist (`timer`, `half-open`) instead of a
   "never" option that was silently normalized back to `timer`.
+- the virtual model's advertised `defaultMaxTokens` is no longer always the chain minimum:
+  `policy.maxTokensPolicy` picks `min` (default, the old behaviour), `max` (the weakest route can
+  still take a long answer), or `fixed` (`policy.fixedMaxTokens`, `16384` by default, published
+  even when no route declares one). The minimum was safe but pressed the whole profile's
+  single-turn budget down to its weakest route, and a long answer that hit `finish_reason: length`
+  failed the whole turn.
 
 ## 0.4.0
 

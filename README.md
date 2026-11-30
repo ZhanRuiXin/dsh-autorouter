@@ -125,6 +125,8 @@ DSH's default agent model carries `reasoningEffort: max`, and a chain mixes rout
 - Each attempt resolves the request as `entry.effortMap[effort]` → the target's declared `defaultEffort` → omit the parameter. `effortPolicy` decides what happens when the target cannot take it: `clamp` (default) uses the closest declared effort, `drop` omits it, `fail` refuses the attempt.
 - A target that declares no reasoning at all is a known-no-reasoning target: the parameter is dropped rather than forwarded, because forwarding it makes DSH reject the call before the adapter runs. If an upstream still answers `UNSUPPORTED_REASONING_EFFORT`, the parameter is removed and the same route is retried once — a route is never abandoned for a parameter the caller could not have known about.
 
+The virtual model also advertises a single-turn output budget. It defaults to the smallest `defaultMaxTokens` along the chain, which is the conservative choice when one route is much weaker than the rest. `policy.maxTokensPolicy: 'max'` advertises the largest instead, for a chain where even the weakest route can take a long answer; `'fixed'` publishes `policy.fixedMaxTokens` (`16384` by default) even when no route declares a number. The minimum keeps the old behaviour and is the safe default, but it presses the whole profile's budget down to its weakest route, where a long answer can hit `finish_reason: length` and fail the turn.
+
 ## Time windows
 
 A window is a label plus one or more `ranges` of local clock time, and it owns a complete ordering of the profile's routes. Hitting any of its ranges makes it the active window, and its `order` becomes the chain. Routes the window does not list keep their configured position and run last, so a window can never empty the candidate set.
@@ -191,6 +193,7 @@ The configuration lives in the profile patch row that the bundle inserts, and th
 | `policy.honorRetryAfter` / `retryOnNetwork` | config | Upstream `Retry-After`, and whether transport failures are retryable |
 | `policy.attemptIdleMs` | config | Abort an attempt that sends nothing for this long and treat it as `NETWORK`; `0` (default) waits for the host |
 | `policy.effortPolicy` / `contextPolicy` | config | `clamp` / `drop` / `fail`; `min` / `max` for the advertised context window |
+| `policy.maxTokensPolicy` / `fixedMaxTokens` | config | `min` / `max` / `fixed` for the advertised per-turn output budget; `fixed` uses `fixedMaxTokens` (`16384` by default) |
 | `policy.timeWindows[]` | config | `{ id, label, ranges[], utcOffsetMinutes, order[] }`; `order` is the window's full chain |
 | `/api/autorouter/*` | host | Same-origin HTTP surface used by the page; `auth: 'required'` on the existing DSH port |
 

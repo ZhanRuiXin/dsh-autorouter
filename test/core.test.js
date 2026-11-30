@@ -64,6 +64,26 @@ test('chainPasses is clamped to at least one pass', () => {
   assert.equal(high.profiles[0].policy.chainPasses, 20)
 })
 
+test('maxTokensPolicy normalizes to the three known modes and bounds the fixed budget', () => {
+  const defaults = profileOf({ profiles: [{ id: 'p', chain: [] }] })
+  assert.equal(defaults.policy.maxTokensPolicy, 'min')
+  assert.equal(defaults.policy.fixedMaxTokens, 16384)
+
+  const nonsense = profileOf({ profiles: [{ id: 'p', chain: [], policy: { maxTokensPolicy: 'greedy' } }] })
+  assert.equal(nonsense.policy.maxTokensPolicy, 'min')
+
+  const zero = profileOf({
+    profiles: [{ id: 'p', chain: [], policy: { maxTokensPolicy: 'fixed', fixedMaxTokens: 0 } }],
+  })
+  assert.equal(zero.policy.maxTokensPolicy, 'fixed')
+  assert.equal(zero.policy.fixedMaxTokens, 1)
+
+  const huge = profileOf({
+    profiles: [{ id: 'p', chain: [], policy: { maxTokensPolicy: 'fixed', fixedMaxTokens: 9_000_000 } }],
+  })
+  assert.equal(huge.policy.fixedMaxTokens, 2_000_000)
+})
+
 test('normalizeConfig drops invalid and self-referential entries', () => {
   const profile = profileOf({
     profiles: [

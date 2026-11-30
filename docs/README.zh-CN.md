@@ -125,6 +125,8 @@ DSH 的默认 agent 模型带 `reasoningEffort: max`，而一条链上各路由�
 - 每次尝试按 `entry.effortMap[effort]` → 目标声明的 `defaultEffort` → 省略参数 的顺序折算。目标接不住时由 `effortPolicy` 决定：`clamp`（默认）用最接近的已声明 effort，`drop` 省略，`fail` 放弃这次尝试。
 - 完全不声明 reasoning 的目标算「已知没有 reasoning」：参数直接丢掉而不是转发，因为转发会让 DSH 在适配器运行前就拒绝调用。如果上游仍然回 `UNSUPPORTED_REASONING_EFFORT`，去掉参数后对同一条路由重试一次——绝不因为一个调用方无从知道的参数而放弃一条路由。
 
+虚拟模型还会公布单轮输出预算。默认取链上声明过的 `defaultMaxTokens` 的最小值——当某条路由明显弱于其余路由时，这是最保守的选择。`policy.maxTokensPolicy: 'max'` 改成取最大值，适用于链上最弱的那条也能吃下长输出的场景；`'fixed'` 则直接公布 `policy.fixedMaxTokens`（默认 `16384`），即使所有路由都没声明这个值。取最小值保持了旧行为、也是安全的默认值，但它会把整档位的预算压到最弱那条路由的水平，长回答容易撞 `finish_reason: length` 而失败整轮。
+
 ## 时间段
 
 一个时段是一个标签加一到多个本地钟点区间（`ranges`），并且拥有这个档位路由的完整一种排序。命中任意一个区间它就是当前时段，它的 `order` 就是链。时段没列出的路由保持配置顺序排在最后兜底，所以一个时段永远不会把候选清空。
@@ -191,6 +193,7 @@ deepseek-offpeak   00:30–08:30、22:00–23:30   先走 deepseek-account/*，�
 | `policy.honorRetryAfter` / `retryOnNetwork` | 配置 | 上游 `Retry-After`，以及传输失败是否可重试 |
 | `policy.attemptIdleMs` | 配置 | 尝试静默超过这么久就中止并按 `NETWORK` 处理；`0`（默认）表示等宿主自己超时 |
 | `policy.effortPolicy` / `contextPolicy` | 配置 | `clamp` / `drop` / `fail`；对外公布窗口取 `min` / `max` |
+| `policy.maxTokensPolicy` / `fixedMaxTokens` | 配置 | 对外公布的单轮输出预算取 `min` / `max` / `fixed`；`fixed` 用 `fixedMaxTokens`（默认 `16384`） |
 | `policy.timeWindows[]` | 配置 | `{ id, label, ranges[], utcOffsetMinutes, order[] }`；`order` 是该时段的完整链 |
 | `/api/autorouter/*` | 宿主 | 页面用的同源 HTTP 面；在 DSH 已有端口上 `auth: 'required'` |
 

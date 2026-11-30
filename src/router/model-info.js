@@ -27,7 +27,7 @@ function intersectModalities(infos) {
 /**
  * @param {object} profile
  * @param {(provider: string, model: string) => Promise<object | undefined>} infoOf
- * @param {{contextPolicy?: 'min' | 'fixed', defaultContextWindow?: number}} policy
+ * @param {{contextPolicy?: 'min' | 'fixed', defaultContextWindow?: number, maxTokensPolicy?: 'min' | 'max' | 'fixed', fixedMaxTokens?: number}} policy
  */
 export async function resolveProfileInfo(profile, infoOf, policy = {}) {
   const entries = enabledEntries(profile)
@@ -55,10 +55,29 @@ export async function resolveProfileInfo(profile, infoOf, policy = {}) {
     ),
   )
 
-  const maxTokens = known
+  const declaredMaxTokens = known
     .map((info) => info.defaultMaxTokens)
     .filter((value) => typeof value === 'number' && Number.isFinite(value) && value > 0)
     .map((value) => Math.max(1, Math.floor(value)))
+
+  // The advertised single-turn budget is the profile's own choice. `min` keeps
+  // the conservative behaviour (the weakest route must survive it); `max` is
+  // for a chain where every route can take a long answer; `fixed` publishes one
+  // number even when no route declares anything.
+  const fixedMaxTokens = Math.max(
+    1,
+    Math.floor(
+      typeof policy.fixedMaxTokens === 'number' && Number.isFinite(policy.fixedMaxTokens) ? policy.fixedMaxTokens : 16384,
+    ),
+  )
+  const defaultMaxTokens =
+    policy.maxTokensPolicy === 'fixed'
+      ? fixedMaxTokens
+      : declaredMaxTokens.length === 0
+        ? undefined
+        : policy.maxTokensPolicy === 'max'
+          ? Math.max(...declaredMaxTokens)
+          : Math.min(...declaredMaxTokens)
 
   const reasoning = unionEfforts(
     known.map((info) => ({ efforts: info.reasoning?.efforts, defaultEffort: info.reasoning?.defaultEffort })),
@@ -69,7 +88,7 @@ export async function resolveProfileInfo(profile, infoOf, policy = {}) {
   return {
     inputModalities: intersectModalities(known),
     context: { contextWindow },
-    ...(maxTokens.length > 0 ? { defaultMaxTokens: Math.min(...maxTokens) } : {}),
+    ...(defaultMaxTokens === undefined ? {} : { defaultMaxTokens }),
     ...(reasoning === undefined ? {} : { reasoning }),
     systemPromptUpdate: 'in-history',
     toolUpdate,

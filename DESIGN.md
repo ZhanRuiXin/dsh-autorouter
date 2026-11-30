@@ -25,6 +25,9 @@
   仍生效，卡片头以「已停用」标出。
 - 虚拟模型元数据按宿主校验器收口：`reasoning.efforts` 为空视为“上游没声明”，不下发空列表；
   `contextWindow` / `defaultMaxTokens` 取整且至少为 1。
+- `defaultMaxTokens` 从只取 `min` 变为可选 `min` / `max` / `fixed`（`policy.maxTokensPolicy` 与
+  `policy.fixedMaxTokens`，默认 `min` 保持旧行为）：最小值会把整档位的单轮输出预算压到最弱
+  路由，长回答容易撞 `finish_reason: length` 而失败整轮。
 - 继承的思考强度遇到「已知不声明思考」的目标（`resolveModelInfo` 返回 `reasoning: undefined`）
   直接丢弃，而不是先发出去再靠 `UNSUPPORTED_REASONING_EFFORT` 修一次——否则链尾的
   `deepseek-account/deepseek-flash` 会在最需要回退时整通失败。
