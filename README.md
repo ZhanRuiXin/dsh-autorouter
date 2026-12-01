@@ -69,7 +69,7 @@ AutoRouter ships as a DSH bundle and is published on npm as `dsh-autorouter`.
 ### Install from the CLI
 
 ```text
-dsh plugin add dsh-autorouter@0.2.1
+dsh plugin add dsh-autorouter@0.4.2
 ```
 
 To pin the source instead of the registry:

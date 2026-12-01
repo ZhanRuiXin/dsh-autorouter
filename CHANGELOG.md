@@ -4,6 +4,12 @@ Notable changes to `dsh-autorouter`. The shape follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses semantic versioning.
 Every version below was a working bundle: the suite passes on each tagged commit.
 
+## Unreleased
+
+- the CLI install example in both READMEs named `dsh-autorouter@0.2.1`, five releases behind the
+  tag it sits under. It now names the published `0.4.2`. Documentation only: no code, no behaviour.
+  The already published 0.4.2 tarball still carries the old line.
+
 ## 0.4.2
 
 - the provider catalog is bounded per provider: `listModels` calls run in parallel, each with its

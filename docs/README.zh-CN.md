@@ -69,7 +69,7 @@ AutoRouter 以 DSH bundle 发行，npm 包名 `dsh-autorouter`。
 ### 从 CLI 安装
 
 ```text
-dsh plugin add dsh-autorouter@0.2.1
+dsh plugin add dsh-autorouter@0.4.2
 ```
 
 钉住源码而不是 registry：
