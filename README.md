@@ -4,7 +4,7 @@
 
 **A DSH plugin that makes every provider and model you already registered look like one provider, with a fallback chain behind it.**
 
-**Version 0.4.2** · **Updated 2026-11-30**
+**Version 0.4.3** · **Updated 2026-12-05**
 
 <p align="center"><strong>English</strong> · <a href="docs/README.zh-CN.md">简体中文</a></p>
 
@@ -18,6 +18,10 @@ It is not a proxy. Every attempt is dispatched through DSH's own `llm.stream()` 
 
 The plugin also owns the settings page under **Settings → AutoRouter**, where the chain, the per-window chains, the cooldowns and the live status are edited. Nothing about routing is hidden in a config file you have to hand-edit.
 
+![One virtual model in front of the routes DSH already owns](docs/assets/overview-en.svg)
+
+*The virtual model adds no proxy hop. Each attempt is a nested `llm.stream()` against a route DSH already owns.*
+
 ## At a glance
 
 | | |
@@ -25,6 +29,7 @@ The plugin also owns the settings page under **Settings → AutoRouter**, where 
 | **Visible surface** | One provider id, `autorouter`; one picker row per profile, `AutoRouter / <profile>` |
 | **Routing** | The chain array is the order: top to bottom, first usable route wins. No weights, no cost or quality scoring |
 | **Failover** | Only before the first output block; `block-start` and any content delta commit the attempt. After that a failure is forwarded, not switched |
+| **Host retries** | `retry.maxRetries`, one value for the provider (`5` by default); `0` means unlimited. AutoRouter's own `chainPasses` is a separate retry inside the request |
 | **Spend accounting** | `usage` never commits an attempt; it is buffered and replayed before a switch, so the number never disappears |
 | **Quota** | No local budget. The upstream's 429 and the per-route failure count are the signal; a route that keeps failing cools down |
 | **Reasoning effort** | Inherited: the virtual model advertises the union of the chain's efforts, each attempt maps the request onto the target, clamping by default |
@@ -62,20 +67,20 @@ AutoRouter ships as a DSH bundle and is published on npm as `dsh-autorouter`.
 ### Install from the DSH plugins page
 
 1. Open **Settings → Plugins** and click **Add**.
-2. Paste the install spec: `dsh-autorouter@0.4.2` for the npm package, `github:ZhanRuiXin/dsh-autorouter#v0.4.2` to pin the source, or `link:/absolute/path/to/dsh-autorouter` for a local checkout.
+2. Paste the install spec: `dsh-autorouter@0.4.3` for the npm package, `github:ZhanRuiXin/dsh-autorouter#v0.4.3` to pin the source, or `link:/absolute/path/to/dsh-autorouter` for a local checkout.
 3. **Restart DSH.** The host half registers the adapter and the HTTP routes at startup; the client half loads with the page.
 4. Open **Settings → AutoRouter**, create a profile, and add the routes you want in the chain.
 
 ### Install from the CLI
 
 ```text
-dsh plugin add dsh-autorouter@0.4.2
+dsh plugin add dsh-autorouter@0.4.3
 ```
 
 To pin the source instead of the registry:
 
 ```text
-dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.2
+dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.3
 ```
 
 > The bundle is profile-level: installing it in one profile does not enable it in another, and the settings page appears only in the profile where the row is enabled.
@@ -86,7 +91,7 @@ A fresh install ships **no route plan** on purpose: nothing is routed until you 
 
 1. **+ New profile** — the profile id becomes the model id (`auto` → `AutoRouter / auto`).
 2. **Add route** — pick a provider and a model from the registered ones. Repeat for each route; the order in the card is the order they are tried.
-3. **Save**. The header version line should read `host v0.4.2`; if it says the host has not reported a version, DSH is still running the old process.
+3. **Save**. The header version line should read `host v0.4.3`; if it says the host has not reported a version, DSH is still running the old process.
 4. **Try once** on the status tab. It sends one real minimal request through `autorouter/<profile>` and reports the route that served it, the elapsed time and the text.
 5. Pick `AutoRouter / <profile>` in the model picker, or point `agent-default-model` at `{ "provider": "autorouter", "model": "auto" }`.
 
@@ -94,8 +99,8 @@ A typical chain, in the order it is tried:
 
 ```text
 AutoRouter / auto
-├─ opendesign/deepseek-v4.1-flash-eco      cheap mirror, first when it is up
-├─ commandcode/deepseek/deepseek-v4.1-flash
+├─ provider1/deepseek-v4.1-flash          cheap mirror, first when it is up
+├─ provider2/deepseek-v4.1-flash
 └─ deepseek-account/deepseek-flash          the account that must not be wasted
 ```
 
@@ -117,6 +122,12 @@ One pass walks the chain once. `chainPasses` (default `1`) lets a step walk it a
 
 `maxSwitches` is a fuse, not a target: it caps the attempts one step may make across all of its passes, and the step reports the last failure instead of looping.
 
+Host retries are a second, independent layer. Under the default `normal` policy DSH retries the provider after a short backoff when a step ends on a retryable failure — five times by default, with the retryable code set and backoff owned by the host. AutoRouter exposes the count as `retry.maxRetries` (top level of the config, not inside a profile): `1..100` sets `normal` with that many retries, and `0` switches the host policy to its `always` mode, which retries the provider until the request succeeds or the turn is cancelled and does not filter by retryable code. DSH captures the policy **per provider** at registration, so every virtual model shares this one count; AutoRouter re-prepares the provider routes when the saved count changes, which is what makes requests started afterwards see the new value. The two layers do different jobs: `chainPasses` moves through another route inside a single request, while host retries repeat the whole step after it has already failed.
+
+![Two retry layers: the chain walk inside a step, the host retry after it](docs/assets/retry-layers-en.svg)
+
+*`chainPasses` walks AutoRouter's chain again inside one request. `retry.maxRetries` is the host's own retry of the whole step, and `0` maps to its `always` mode, which has no cap.*
+
 ## Reasoning effort
 
 DSH's default agent model carries `reasoningEffort: max`, and a chain mixes routes that declare different effort sets — or none at all. AutoRouter handles that instead of letting the request die before any I/O:
@@ -132,7 +143,7 @@ The virtual model also advertises a single-turn output budget. A route's `defaul
 A window is a label plus one or more `ranges` of local clock time, and it owns a complete ordering of the profile's routes. Hitting any of its ranges makes it the active window, and its `order` becomes the chain. Routes the window does not list keep their configured position and run last, so a window can never empty the candidate set.
 
 ```text
-deepseek-offpeak   00:30–08:30, 22:00–23:30   deepseek-account/* first, everything else after
+off-peak           00:30–08:30, 22:00–23:30   deepseek-account/* first, everything else after
 default order      the chain as edited on the default tab
 ```
 
@@ -144,9 +155,13 @@ In the settings page the window buttons sit above the chain: pick a button and t
 
 Three tabs, nothing else:
 
-- **Routes** — one card per profile, the card head is the expand/collapse control. Inside, three sections separated by hairlines: **chain**, **time windows**, **policy**. There is no "selected profile": every setting lives in the card it belongs to, so a change can never land on a profile you were not looking at. **Copy** on the card head clones the whole profile — chain, windows and policy — one slot below the source, with `-copy` on the id (then `-copy-2`, …) and a marked display name, because the id is the model id the picker shows and two identical rows would be indistinguishable.
-- **Live status** — cooldowns and failure counts per route, the sticky sessions, the request counters, `Try once`, and the `host vX.Y.Z` line. It is deliberately not on the routes tab: editing a chain should not have a table ticking every two seconds next to it.
+- **Chain** — one card per profile, the card head is the expand/collapse control. Above the profile cards sits the page-level **Host retries (DSH)** card: it states that the count is shared by every virtual model and edits `retry.maxRetries` only, because everything else in the host policy belongs to DSH. Inside a profile card, three sections separated by hairlines: **chain**, **time windows**, **policy**. There is no "selected profile": every setting lives in the card it belongs to, so a change can never land on a profile you were not looking at. **Copy** on the card head clones the whole profile — chain, windows and policy — one slot below the source, with `-copy` on the id (then `-copy-2`, …) and a marked display name, because the id is the model id the picker shows and two identical rows would be indistinguishable.
+- **Live status** — cooldowns and failure counts per route, the sticky sessions, the request counters, `Try once`, and the `host vX.Y.Z` line. It is deliberately not on the chain tab: editing a chain should not have a table ticking every two seconds next to it.
 - **JSON** — the whole configuration, editable, folded back into the form on apply.
+
+![The Chain tab with the page-level host retry card above a profile card](docs/assets/settings-en.svg)
+
+*The Chain tab. The page-level **Host retries (DSH)** card edits `retry.maxRetries` only; the rest of the host policy stays at DSH defaults.*
 
 **Save** is always clickable and answers with the configuration that was actually written, then refreshes the page from the server. **Undo** is the local inverse: it drops unsaved edits and restores the last saved configuration without a network round trip. Writes go through `settings.replace(ns, value, revision)`, so a stale tab gets `409` instead of overwriting someone else's save.
 
@@ -163,6 +178,7 @@ The configuration lives in the profile patch row that the bundle inserts, and th
   name: dsh-autorouter
   config:
     enabled: true
+    retry: { maxRetries: 5 }
     profiles:
       - id: auto
         name: Auto
@@ -171,7 +187,7 @@ The configuration lives in the profile patch row that the bundle inserts, and th
 ```
 
 ```text
-%USERPROFILE%\.dsh\profiles\<profile>\cordis.patch.yml     ($DSH_HOME/profiles/<profile>/cordis.patch.yml)
+<DSH_HOME>/profiles/<profile>/cordis.patch.yml
 ```
 
 - The row id is `llm-autorouter`; the bundle's own patch inserts it as `include:llm-autorouter`, and the host matches `llm-autorouter`, `include:llm-autorouter`, then `*:llm-autorouter` instead of hard-coding one name.
@@ -199,6 +215,7 @@ The configuration lives in the profile patch row that the bundle inserts, and th
 | `policy.effortPolicy` / `contextPolicy` | config | `clamp` / `drop` / `fail`; `min` / `max` for the advertised context window |
 | `policy.maxTokensPolicy` / `fixedMaxTokens` | config | `min` / `max` / `fixed` for the advertised per-turn output budget; `fixed` uses `fixedMaxTokens` (`16384` by default) |
 | `policy.timeWindows[]` | config | `{ id, label, ranges[], utcOffsetMinutes, order[] }`; `order` is the window's full chain |
+| `retry.maxRetries` | config | Host retries after a failed step: the DSH provider policy, `5` by default. `1..100` retries that many times; `0` retries forever (the host's `always` mode, no retryable-code filter). One value for the whole plugin because the host captures it per provider; the backoff stays at DSH defaults |
 | `/api/autorouter/*` | host | Same-origin HTTP surface used by the page; `auth: 'required'` on the existing DSH port |
 
 ## How it works
@@ -231,7 +248,7 @@ Restart DSH after updating and confirm the row is enabled in **Settings → Plug
 
 The adapter is registered by the host half at startup. Restart DSH and reload the page; a client-only refresh cannot register a provider. If the row is still missing, `cordis_inspect` on the `llm` service should list `autorouter` among the providers.
 
-### The routes tab says there is no profile yet
+### The chain tab says there is no profile yet
 
 That is the shipped default: a fresh install routes nothing. Use **+ New profile**, add routes, save. An existing configuration is never rewritten by an upgrade.
 
@@ -257,6 +274,7 @@ That was the behaviour before `0.4.1`: one storm cooled every route, and the nex
 - Cooldowns, counters and sticky pins are in-process. A restart starts from zero, and the numbers describe this machine's experience, not the upstream's quota ledger.
 - The catalog only lists what DSH has registered. Nothing is discovered over the network, so a provider that is out of favour but still registered stays selectable.
 - The model picker shows `AutoRouter / <profile>`; the profile id is the model id, so renaming a profile changes the model a session must ask for.
+- The host retry count is provider-wide, not profile-wide: DSH captures `providerRetryPolicy` once per registered provider, so one `retry.maxRetries` applies to every virtual model. Per-profile retry counts would need the host to accept a policy per model, which it does not. Host retries are also a no-op when the `dsh-llm-retry` plugin is not enabled in the profile.
 - There is no HTTP facade: AutoRouter is a native adapter, not an OpenAI-compatible endpoint. A `baseURL` gateway that would let non-DSH clients share the same chain is a separate design (`DESIGN.md` §9) and is not implemented.
 
 ## License

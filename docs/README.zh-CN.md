@@ -4,7 +4,7 @@
 
 **一个 DSH 插件：把你已经登记过的 provider 与 model 收成一个 provider，后面挂一条回退链。**
 
-**版本 0.4.2** · **更新于 2026-11-30**
+**版本 0.4.3** · **更新于 2026-12-05**
 
 <p align="center"><a href="../README.md">English</a> · <strong>简体中文</strong></p>
 
@@ -18,6 +18,10 @@ AutoRouter 注册一个原生 DSH provider `autorouter`（显示为 **AutoRouter
 
 插件同时负责 **设置 → AutoRouter** 这一页：链、各时段自己的链、冷却与实时状态都在这里改。路由行为不会藏在只能手改的配置文件里。
 
+![一个虚拟模型，背后是 DSH 已登记的一组路由](assets/overview-zh.svg)
+
+*虚拟模型不增加代理跳转；每次尝试都是对 DSH 已有路由的一次嵌套 `llm.stream()`。*
+
 ## 一览
 
 | | |
@@ -25,6 +29,7 @@ AutoRouter 注册一个原生 DSH provider `autorouter`（显示为 **AutoRouter
 | **对外的面** | 一个 provider id `autorouter`；每个档位在模型选择器里是一行 `AutoRouter / <档位>` |
 | **选路** | 链数组就是顺序：从上到下，第一条可用路由获胜。没有权重，没有成本/质量打分 |
 | **失败切换** | 只在第一个输出块之前；`block-start` 与任何内容增量都会提交本次尝试。提交之后的失败原样转发，不换路由 |
+| **宿主重试** | `retry.maxRetries`，整个 provider 共用一份（默认 `5`）；`0` 表示不设上限。AutoRouter 自己的 `chainPasses` 是请求内部的另一层重试 |
 | **花费记账** | `usage` 从不提交尝试；它被缓存，切换前补发，所以数字不会凭空消失 |
 | **额度** | 本地不设额度。上游的 429 与每条路由的失败计数才是信号；一直失败的路由进入冷却 |
 | **思考强度** | 继承：虚拟模型公布链上 effort 的并集，每次尝试把请求折算到目标上，默认 clamp |
@@ -62,20 +67,20 @@ AutoRouter 以 DSH bundle 发行，npm 包名 `dsh-autorouter`。
 ### 从 DSH 插件页安装
 
 1. 打开 **设置 → 插件**，点 **添加**。
-2. 粘贴安装说明：npm 包用 `dsh-autorouter@0.4.2`，钉住源码用 `github:ZhanRuiXin/dsh-autorouter#v0.4.2`，本地检出用 `link:/absolute/path/to/dsh-autorouter`。
+2. 粘贴安装说明：npm 包用 `dsh-autorouter@0.4.3`，钉住源码用 `github:ZhanRuiXin/dsh-autorouter#v0.4.3`，本地检出用 `link:/absolute/path/to/dsh-autorouter`。
 3. **重启 DSH。** 宿主侧在启动时注册适配器与 HTTP 路由，客户端侧随页面加载。
 4. 打开 **设置 → AutoRouter**，新建档位，把你要的路由加进链。
 
 ### 从 CLI 安装
 
 ```text
-dsh plugin add dsh-autorouter@0.4.2
+dsh plugin add dsh-autorouter@0.4.3
 ```
 
 钉住源码而不是 registry：
 
 ```text
-dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.2
+dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.3
 ```
 
 > 这是 profile 级 bundle：装进一个 profile 不会在另一个里启用，设置页也只出现在启用了这一行的 profile 里。
@@ -86,7 +91,7 @@ dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.2
 
 1. **+ 新建档位** —— 档位 id 就是模型 id（`auto` → `AutoRouter / auto`）。
 2. **添加路由** —— 从已登记的 provider 与模型里挑。要几条就加几条，卡片里的顺序就是尝试顺序。
-3. **保存**。头部版本行应显示 `host v0.4.2`；如果显示宿主没有报告版本，说明 DSH 还在跑旧进程。
+3. **保存**。头部版本行应显示 `host v0.4.3`；如果显示宿主没有报告版本，说明 DSH 还在跑旧进程。
 4. 在实时状态页点 **试一次**：它通过 `autorouter/<档位>` 真发一条极小请求，返回命中的路由、耗时与文本。
 5. 在模型选择器里选 `AutoRouter / <档位>`，或把 `agent-default-model` 指到 `{ "provider": "autorouter", "model": "auto" }`。
 
@@ -94,8 +99,8 @@ dsh plugin add github:ZhanRuiXin/dsh-autorouter#v0.4.2
 
 ```text
 AutoRouter / auto
-├─ opendesign/deepseek-v4.1-flash-eco      便宜镜像，能用时先走它
-├─ commandcode/deepseek/deepseek-v4.1-flash
+├─ provider1/deepseek-v4.1-flash          便宜镜像，能用时先走它
+├─ provider2/deepseek-v4.1-flash
 └─ deepseek-account/deepseek-flash          不能随便烧的那个账号
 ```
 
@@ -117,6 +122,12 @@ AutoRouter / auto
 
 `maxSwitches` 是保险丝而不是目标：它封顶的是这一步在所有趟数里累计的尝试次数，到点就报最后一次失败，而不是无限循环。
 
+宿主重试是独立的第二层。默认的 `normal` 策略下，一步以可重试失败结束时，DSH 自己会在短暂退避后重试这个 provider——默认 5 次，可重试错误码集合与退避都由宿主拥有。AutoRouter 把次数暴露成 `retry.maxRetries`（配置顶层，不在档位里）：`1..100` 设置 `normal` 策略的重试次数，`0` 切到宿主的 `always` 模式，一直重试到请求成功或本轮被取消，且不再按可重试错误码筛选。DSH 的重试策略是**按 provider** 在注册时捕获的，所以所有虚拟模型共用这一个值；保存后次数变化时 AutoRouter 会重新 prepare 这个 provider 的路由，之后发起的请求才会看到新值。两层职责不同：`chainPasses` 是在一次请求里换下一条路由，宿主重试则是整步已经失败之后重新来一遍。
+
+![两层重试：请求内部走链，整步失败后宿主重试](assets/retry-layers-zh.svg)
+
+*`chainPasses` 是在一次请求内部把 AutoRouter 的回退链再走一遍；`retry.maxRetries` 是宿主在整步失败后重试这一步，`0` 映射到宿主的 `always` 模式，不设上限。*
+
 ## 思考强度
 
 DSH 的默认 agent 模型带 `reasoningEffort: max`，而一条链上各路由声明的 effort 集合并不相同，有的干脆不声明。AutoRouter 自己消化这件事，而不是让请求在任何 I/O 之前就死掉：
@@ -132,7 +143,7 @@ DSH 的默认 agent 模型带 `reasoningEffort: max`，而一条链上各路由�
 一个时段是一个标签加一到多个本地钟点区间（`ranges`），并且拥有这个档位路由的完整一种排序。命中任意一个区间它就是当前时段，它的 `order` 就是链。时段没列出的路由保持配置顺序排在最后兜底，所以一个时段永远不会把候选清空。
 
 ```text
-deepseek-offpeak   00:30–08:30、22:00–23:30   先走 deepseek-account/*，其余在后
+off-peak           00:30–08:30、22:00–23:30   先走 deepseek-account/*，其余在后
 默认顺序           在「默认顺序」标签下编辑的那条链
 ```
 
@@ -144,9 +155,13 @@ deepseek-offpeak   00:30–08:30、22:00–23:30   先走 deepseek-account/*，�
 
 只有三个标签：
 
-- **路由链** —— 一个档位一张卡片，卡片头部即展开/收起。卡片内部用分隔线分成三块：**路由链**、**时间段**、**策略**。没有「当前选中档位」这个概念：每个设置都在它所属的卡片里，改动不可能落到你没在看的那个档位上。卡片头部的 **复制档位** 会整份克隆——路由链、时间段、策略——插在原卡片下面一格；标识加 `-copy`（已占用则 `-copy-2`），显示名也加标记，因为标识就是选择器里显示的模型 id，两行完全一样就分不出来了。
+- **路由链** —— 档位卡片上方是页面级的 **宿主重试（DSH）** 卡片：它写明这个次数由所有虚拟模型共用、只改 `retry.maxRetries`，因为宿主策略的其余部分归 DSH 所有。每个档位一张卡片，卡片头部即展开/收起。卡片内部用分隔线分成三块：**路由链**、**时间段**、**策略**。没有「当前选中档位」这个概念：每个设置都在它所属的卡片里，改动不可能落到你没在看的那个档位上。卡片头部的 **复制档位** 会整份克隆——路由链、时间段、策略——插在原卡片下面一格；标识加 `-copy`（已占用则 `-copy-2`），显示名也加标记，因为标识就是选择器里显示的模型 id，两行完全一样就分不出来了。
 - **实时状态** —— 每条路由的冷却与失败计数、粘性会话、请求计数、**试一次**，以及 `host vX.Y.Z` 那行。它故意不在路由链页：编辑链的时候不该有一张每两秒跳一次的表在旁边。
 - **JSON** —— 完整配置，可直接改，应用后回填表单。
+
+![路由链页：页面级宿主重试卡片位于档位卡片上方](assets/settings-zh.svg)
+
+*路由链页。页面级的 **宿主重试（DSH）** 卡片只改 `retry.maxRetries`；宿主策略的其余部分保持 DSH 默认。*
 
 **保存** 随时可点，返回的是真正写进去的那份配置，随后再用服务器刷新页面。**撤销** 是保存的本地逆运算：丢弃未保存的改动、回到上次保存的配置，不发请求。写入走 `settings.replace(ns, value, revision)`，一个过期的标签页会拿到 `409`，而不是覆盖别人刚保存的内容。
 
@@ -163,6 +178,7 @@ deepseek-offpeak   00:30–08:30、22:00–23:30   先走 deepseek-account/*，�
   name: dsh-autorouter
   config:
     enabled: true
+    retry: { maxRetries: 5 }
     profiles:
       - id: auto
         name: Auto
@@ -171,7 +187,7 @@ deepseek-offpeak   00:30–08:30、22:00–23:30   先走 deepseek-account/*，�
 ```
 
 ```text
-%USERPROFILE%\.dsh\profiles\<profile>\cordis.patch.yml     ($DSH_HOME/profiles/<profile>/cordis.patch.yml)
+<DSH_HOME>/profiles/<profile>/cordis.patch.yml
 ```
 
 - 行 id 是 `llm-autorouter`；bundle 自带的 patch 以 `include:llm-autorouter` 插入这一行，宿主按 `llm-autorouter`、`include:llm-autorouter`、`*:llm-autorouter` 依次匹配，而不是硬编码一个名字。
@@ -199,6 +215,7 @@ deepseek-offpeak   00:30–08:30、22:00–23:30   先走 deepseek-account/*，�
 | `policy.effortPolicy` / `contextPolicy` | 配置 | `clamp` / `drop` / `fail`；对外公布窗口取 `min` / `max` |
 | `policy.maxTokensPolicy` / `fixedMaxTokens` | 配置 | 对外公布的单轮输出预算取 `min` / `max` / `fixed`；`fixed` 用 `fixedMaxTokens`（默认 `16384`） |
 | `policy.timeWindows[]` | 配置 | `{ id, label, ranges[], utcOffsetMinutes, order[] }`；`order` 是该时段的完整链 |
+| `retry.maxRetries` | 配置 | 一步失败后宿主重试的次数：DSH 的 provider 策略，默认 `5`。`1..100` 为重试次数；`0` 无限重试（宿主的 `always` 模式，不按可重试错误码筛选）。宿主按 provider 捕获，所以整份插件只有一个值；退避保持 DSH 默认 |
 | `/api/autorouter/*` | 宿主 | 页面用的同源 HTTP 面；在 DSH 已有端口上 `auth: 'required'` |
 
 ## 实现方式
@@ -257,6 +274,7 @@ deepseek-offpeak   00:30–08:30、22:00–23:30   先走 deepseek-account/*，�
 - 冷却、计数与粘性钉住都在进程内：重启从零开始，数字是本机体验而不是上游配额账本。
 - catalog 只列出 DSH 已登记的模型，不做联网发现，所以一个不常用但仍然登记着的 provider 依然可选。
 - 模型选择器显示 `AutoRouter / <档位>`；档位 id 就是模型 id，改档位 id 就等于改会话要请求的模型。
+- 宿主重试次数是 provider 级、不是档位级：DSH 在注册时按 provider 捕获一次 `providerRetryPolicy`，所以一个 `retry.maxRetries` 作用于所有虚拟模型。按档位分别设置需要宿主支持按模型给策略，目前没有。配置里没启用 `dsh-llm-retry` 插件时，这个次数不产生任何效果。
 - 没有 HTTP 门面：AutoRouter 是原生适配器，不是 OpenAI 兼容端点。让非 DSH 客户端共用同一条链的 `baseURL` 网关是另一套设计（`DESIGN.md` 第 9 节），尚未实现。
 
 ## 许可

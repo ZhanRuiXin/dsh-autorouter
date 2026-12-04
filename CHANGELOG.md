@@ -4,11 +4,25 @@ Notable changes to `dsh-autorouter`. The shape follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses semantic versioning.
 Every version below was a working bundle: the suite passes on each tagged commit.
 
-## Unreleased
+## 0.4.3
 
+- the host's own retry count is configurable: the new top-level `retry.maxRetries`
+  (`5` by default, `0` retries forever) replaces the hard-wired
+  `providerRetryPolicy() → undefined`, which forced every virtual model onto DSH's implicit
+  five retries. Saving the count re-prepares the provider routes through
+  `handle.replace(['autorouter'])`, so the next failure sees the new policy instead of waiting
+  for a restart. The value is plugin-wide, not per profile, because DSH captures a retry policy
+  once per provider and `dsh-llm-retry` never receives a model id. The Chain tab gained a page-level
+  **Host retries (DSH)** card that states the shared scope and distinguishes the host retry from
+  AutoRouter's own `chainPasses`; the other host policy fields (retryable codes, backoff) stay at
+  DSH defaults.
+- both READMEs now carry three localized SVG figures: the virtual model in front of the route DSH
+  already owns, the two retry layers, and the Chain tab with the page-level Host retries card.
+  Example routes use `provider1` / `provider2` placeholders instead of real provider ids, and the
+  local Windows path and profile line references are gone.
 - the CLI install example in both READMEs named `dsh-autorouter@0.2.1`, five releases behind the
-  tag it sits under. It now names the published `0.4.2`. Documentation only: no code, no behaviour.
-  The already published 0.4.2 tarball still carries the old line.
+  tag it sat under. It now names the current release, `0.4.3`. Documentation only: no code, no
+  behaviour. The already published 0.4.2 tarball still carries the old line.
 
 ## 0.4.2
 

@@ -2,7 +2,7 @@
 
 > 目标：DSH 的模型选择器里只出现一个 provider `autorouter`（显示名 **AutoRouter**）。所有请求按一条可配置的回退链，在已登记的 provider/model 之间做**额度感知**的选择与轮换；思考强度（reasoning effort）随请求继承到实际执行的路由；全部设置通过 **设置 → AutoRouter** 页面完成，不要求用户编辑 YAML。
 
-状态：已实现（v0.4.2，2026-11-30）。
+状态：已实现（v0.4.3，2026-12-05）。
 
 **实现与初稿的差异以本节为准：**
 
@@ -105,7 +105,7 @@
 | 设置页扩展点 `settings.section` 存在且已被多个第三方插件使用 | client Slots 目录 + 实时 occupants |
 | 设置写回有 `settings.describe/update/replace/mutate`，按 profile entry id + revision | host `settings` 服务 |
 | 插件可在现有 DSH 端口上注册 HTTP 路由（`webServer.register`，支持 `auth: 'required'`） | host `webServer` 服务 |
-| 现有 pi-ai 路由（opendesign / commandcode）声明 `off/low/high/max`；`llm-deepseek` 的模型配置**未声明** reasoning efforts（适配器是否内置默认值需运行时核对 `resolveModelInfo`） | `cordis.patch.yml` 28–142 行 |
+| 现有 pi-ai 路由（provider1 / provider2）声明 `off/low/high/max`；`llm-deepseek` 的模型配置**未声明** reasoning efforts（适配器是否内置默认值需运行时核对 `resolveModelInfo`） | profile 的 `cordis.patch.yml` |
 
 一个直接推论：`max` 在链上并非处处可表达。官方 DeepSeek 路由没有声明 effort，pi-ai 路由声明了四档。因此“继承”必须是**映射 + 显式降级**，而不是原样透传。
 
@@ -128,7 +128,7 @@
 │              │ resolveModel         │        └──────────────┬───────────────┘     │
 │              │ stream() ────────────┼───────────────────────┘                     │
 │              └──────────┬───────────┘                                             │
-│                         │ nested ctx.llm.stream(provider=opendesign|commandcode|…)│
+│                         │ nested ctx.llm.stream(provider=<a route>, …)            │
 │                         ▼                                                         │
 │         existing provider adapters (pi-ai, deepseek-api-key, …) ──► upstream      │
 │                                                                                   │
@@ -195,7 +195,7 @@ const handle = ctx.llm.registerAdapter(['autorouter'], adapter) // 随 fiber 释
   provider: 'autorouter',
   id: 'auto',
   name: 'AutoRouter',                 // profile.label
-  description: 'opendesign/… → commandcode/… → deepseek-account/…',
+  description: 'provider1/… → provider2/… → deepseek-account/…',
   inputModalities: ['text','image'],  // 见 §4.4
   badge: { text: { en: 'Auto', zh: '自动' }, tone: 'info' },
 }
@@ -222,6 +222,14 @@ const handle = ctx.llm.registerAdapter(['autorouter'], adapter) // 随 fiber 释
 ### 4.4 输入模态与工具更新为何取保守值
 
 DSH 依据虚拟模型声明的 `inputModalities` 与 `toolUpdate` 构造历史。若声明成并集，用户贴图后路由落到 text-only 路由会直接失败；声明成交集/最严格值，则历史形状对所有链目都安全，代价是偶尔牺牲能力。能力差异通过状态页暴露：`auto` 旁标注“当前链含 text-only 路由，图片会被拒绝”。需要完整能力时，另建一个只含多模态链目的 profile（如 `auto-vision`）。
+
+### 4.5 重试策略为什么是插件级而不是档位级
+
+DSH 在 `prepareRoutes` 里用 `adapter.providerRetryPolicy(provider)` 捕获该 provider 的 retryPolicy；`dsh-llm-retry` 又只从 `agent/request-error` 的 payload 里拿到 provider / failure / retryPolicy（没有 model），重试状态按 `[provider, policyKey]` 记账。所以重试次数只能一份 provider 一份，不能一个虚拟模型一份：
+
+- 配置只暴露顶层 `retry.maxRetries`（`0..100`，默认 `5`）；`1..100` 映射成宿主的 `normal` 策略，`0` 映射成 `always` 策略（不限次数、不按可重试错误码筛选，只保留退避）。`retryableCodes`、退避与抖动交给宿主 `resolveRetryPolicy` 的默认值，不复制 DSH 常量，免得随宿主版本漂移。
+- 保存后次数变化时，`reconcile()` 调 `handle.replace(['autorouter'])` 重新 prepare 同一批 provider 路由，之后发起的请求就能看到新值；没有 `replace` 的旧宿主退化为“注销再注册”。
+- 宿主没启用 `dsh-llm-retry` 插件时，这个值不产生实际效果；README 的已知限制里写明了这一点。
 
 ---
 
@@ -400,13 +408,13 @@ attempt:
       - id: auto
         label: { en: AutoRouter, zh: 自动路由 }
         entries:
-          - id: r-opendesign-eco
-            route: opendesign/deepseek-v4.1-flash-eco
+          - id: r-provider1-flash
+            route: provider1/deepseek-v4.1-flash
             tier: 0
             weight: 1
             limits: { rpm: 60, dailyRequests: 400 }
-          - id: r-commandcode-flash
-            route: commandcode/deepseek/deepseek-v4.1-flash
+          - id: r-provider2-flash
+            route: provider2/deepseek-v4.1-flash
             tier: 0
             weight: 1
             # effortMap 只在目标档位与请求不一致时需要；例：{ max: high }
@@ -445,6 +453,7 @@ attempt:
 - `triggerCodes` 与现役 fallbacks 一致（`AUTH`/`QUOTA`/`RATE_LIMIT`），降低迁移认知成本。
 - `triggerStatuses` 是补充判据：不同上游的 code 字符串并不统一，HTTP 状态更稳定。两者取并集。
 - 敏感信息**不**进这份配置：链目只写 `provider/model`，密钥仍由 DSH `credentials` 按 provider 解析。
+- `retry.maxRetries` 是后来加上的顶层键（见 §4.5），不在 profile 里：宿主按 provider 只捕获一份重试策略，档位级重试次数在宿主契约上做不到。
 
 ---
 
@@ -484,19 +493,19 @@ AutoRouter                                   [撤销] [保存]
 ┌ ▾  auto   Auto   [已启用]                                  [删除] ┐   ← 点卡片头收起
 │  标识 [auto]   显示名 [Auto]                                       │
 │  启用档位 [●]                                                    │
-│  ┌ od  OpenDesign · Flash Eco ─ 5 分钟 ──────────────── [删除] ┐   │
-│  │  provider [opendesign ▾]   model [deepseek-v4.1-flash-eco ▾] │   │
+│  ┌ p1  Provider 1 · Flash Eco ─ 5 分钟 ──────────────── [删除] ┐   │
+│  │  provider [provider1 ▾]   model [deepseek-v4.1-flash ▾]     │   │
 │  │  冷却（分钟）[5]                                             │   │
 │  │  ▶ 思考强度映射                                              │   │
 │  └──────────────────────────────────────────────────────────────┘   │
-│  ┌ cc  CommandCode … ┐  ┌ ds  DeepSeek Account · Flash ┐           │
+│  ┌ p2  Provider 2 … ┐  ┌ ds  DeepSeek Account · Flash ┐           │
 │  [默认顺序] [● 谷时] [标准]        ← 切到哪个时段就在编哪条链      │
 │  [+ 增加路由]                                                       │
 │  ── 时间段 · 1 ───────────────────────────────────────  [+ 时段] ──  │
 │  标签 [谷时]                              [删除时段]              │
 │  00:30 → 08:30  [✕]    22:00 → 23:30  [✕]        [+ 时间段]      │
 │  本时段的回退顺序                                                │
-│  deepseek-account/deepseek-flash  →  opendesign/flash-eco        │
+│  deepseek-account/deepseek-flash  →  provider1/flash             │
 │  在「回退链」上方的时段按钮里调整顺序。                            │
 │  ── 策略 ─────────────────────────────────────────────── ▾ ────  │
 │  maxSwitches / 冷却 / 退避 / 粘性 / 失败窗口 / effort / context / │
@@ -536,7 +545,7 @@ AutoRouter                                   [撤销] [保存]
   "configRevision": 7,
   "profiles": [{ "id": "auto", "label": "AutoRouter", "entries": ["r-1","r-2","r-3"] }],
   "routes": [{
-    "entryId": "r-2", "provider": "commandcode", "model": "deepseek/deepseek-v4.1-flash",
+    "entryId": "r-2", "provider": "provider2", "model": "deepseek-v4.1-flash",
     "healthy": true, "cooldownUntil": null,
     "window": { "requests": 3, "tokens": 8123 },
     "day": { "requests": 12, "tokens": 300123 },
@@ -544,8 +553,8 @@ AutoRouter                                   [撤销] [保存]
   }],
   "sessions": [{ "sessionId": "…", "entryId": "r-1", "since": 1760000000000 }],
   "catalog": [{
-    "provider": "opendesign",
-    "models": [{ "id": "deepseek-v4.1-flash-eco", "name": "…", "efforts": ["off","low","high","max"],
+    "provider": "provider1",
+    "models": [{ "id": "deepseek-v4.1-flash", "name": "…", "efforts": ["off","low","high","max"],
                 "contextWindow": 200000, "inputModalities": ["text","image"] }]
   }]
 }
@@ -560,7 +569,7 @@ AutoRouter                                   [撤销] [保存]
 `settings.models.provider-card` 是一个 keyed 槽：在 AutoRouter 的 provider 卡片上追加一行：
 
 ```
-AutoRouter   auto · 2/3 正常 · 当前 opendesign/…   [打开设置]
+AutoRouter   auto · 2/3 正常 · 当前 provider1/…   [打开设置]
 ```
 
 实现上只读 `/api/autorouter/status`，不复制链编辑逻辑。若该槽的派发键不是 `autorouter`，就不注册，避免出现无主内容。
@@ -755,7 +764,7 @@ P0–P2 是一个可用闭环；P3 是“按额度轮换”的完整体；P4 才
 
 1. **D1**：DSH 是否必须经 HTTP baseURL？默认否（§3.2）。
 2. 官方 DeepSeek 路由未声明 reasoning efforts，是否需要为其补一个 `effortMap`（例如 `max → 省略` 并显式标注“该路由不支持强度控制”）？默认按 §5.6 处理。
-3. 默认链是否直接用现役 fallbacks 的三条（opendesign-eco → commandcode-flash → deepseek-flash）？默认是。
+3. 默认链是否直接用现役 fallbacks 的三条（provider1-flash → provider2-flash → deepseek-flash）？默认是。
 4. facade 是否在 v1 就做？建议 P4。
 
 ---
@@ -769,14 +778,14 @@ agent loop
             ├─ profile = config.profiles['auto']
             ├─ candidates = eligible(profile, state)          # r1, r2（r3 冷却中）
             ├─ order = [sticky(S)=r1, r2]
-            ├─ attempt r1 (opendesign/…-eco)
-            │    ├─ modelInfo = resolveModelInfo('opendesign','…-eco')   # efforts: off/low/high/max
+            ├─ attempt r1 (provider1/…-eco)
+            │    ├─ modelInfo = resolveModelInfo('provider1','…-eco')   # efforts: off/low/high/max
             │    ├─ effort = 'max'                                      # 精确命中
-            │    ├─ upstream = llm.stream({provider:'opendesign', model:'…-eco', effort:'max', …})
+            │    ├─ upstream = llm.stream({provider:'provider1', model:'…-eco', effort:'max', …})
             │    └─ finish error 429 (no block-start)
             │         ├─ book: r1 cooldown 5m / quota window +1
             │         └─ next
-            ├─ attempt r2 (commandcode/deepseek/deepseek-v4.1-flash)
+            ├─ attempt r2 (provider2/deepseek-v4.1-flash)
             │    ├─ modelInfo efforts: off/low/high/max → 'max'
             │    ├─ stream → block-start, text-delta, …, usage, finish stop
             │    └─ sticky[S] = r2；usage 累加
