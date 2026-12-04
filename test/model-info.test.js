@@ -64,7 +64,7 @@ async function infoOfMap(map) {
 
 test('virtual model metadata passes the host validator', async () => {
   const profile = chainOf([
-    { provider: 'opendesign', model: 'deepseek-v4.1-flash-eco' },
+    { provider: 'provider1', model: 'deepseek-v4.1-flash-eco' },
     { provider: 'deepseek-account', model: 'deepseek-flash' },
   ])
   const resolved = await resolveProfileInfo(
@@ -73,7 +73,7 @@ test('virtual model metadata passes the host validator', async () => {
       provider,
       id: 'x',
       name: 'X',
-      context: { contextWindow: provider === 'opendesign' ? 200000 : 1000000 },
+      context: { contextWindow: provider === 'provider1' ? 200000 : 1000000 },
       defaultMaxTokens: 8192,
       reasoning: { efforts: [{ id: 'high', name: 'High' }], defaultEffort: 'high' },
       toolUpdate: 'addition-only',

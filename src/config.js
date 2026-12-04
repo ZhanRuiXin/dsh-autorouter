@@ -76,6 +76,17 @@ export const DEFAULT_POLICY = {
   timeWindows: [],
 }
 
+/**
+ * The host's own retry policy for this provider. DSH captures a provider's
+ * retry policy when the adapter registers and keys its retry state by that
+ * policy, so there is exactly one value for the whole plugin: every virtual
+ * model shares it. Only the count is exposed; the retryable codes and the
+ * backoff stay at the host defaults so a future DSH release can move them
+ * without AutoRouter pinning an old copy. `0` means unlimited retries, which
+ * the adapter maps to the host's `always` policy.
+ */
+export const DEFAULT_RETRY = { maxRetries: 5 }
+
 export const DEFAULT_CONFIG = {
   version: CONFIG_VERSION,
   enabled: true,
@@ -83,6 +94,7 @@ export const DEFAULT_CONFIG = {
   // Empty on purpose: a fresh install routes nothing until the operator
   // builds a chain from the providers they actually have credentials for.
   profiles: [],
+  retry: { ...DEFAULT_RETRY },
   gateway: {
     enabled: false,
     /** Served model id -> profile id. Empty means "every enabled profile". */
@@ -281,11 +293,16 @@ export function normalizeConfig(raw, { fallback = DEFAULT_CONFIG } = {}) {
   }
   const gateway = isObject(source.gateway) ? source.gateway : {}
   const service = isObject(source.service) ? source.service : {}
+  const retry = isObject(source.retry) ? source.retry : {}
   return {
     version: CONFIG_VERSION,
     enabled: boolean(source.enabled, fallback.enabled),
     debug: boolean(source.debug, fallback.debug),
     profiles: normalizedProfiles,
+    retry: {
+      // 0 = unlimited (host `always` policy); 1..100 = that many retries.
+      maxRetries: Math.floor(finiteNumber(retry.maxRetries, DEFAULT_RETRY.maxRetries, { min: 0, max: 100 })),
+    },
     gateway: {
       enabled: boolean(gateway.enabled, false),
       models: isObject(gateway.models)

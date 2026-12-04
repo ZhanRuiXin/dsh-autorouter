@@ -171,6 +171,10 @@ window.__ModuleLoader__.load({
       stickinessTtl: '粘性 TTL（分钟）',
       maxSwitches: '单步最大切换',
       chainPasses: '全链重试轮数（1 = 只走一遍）',
+      hostRetry: '宿主重试（DSH）',
+      hostRetryScope: '所有虚拟模型共用',
+      hostRetryCount: '重试次数',
+    hostRetryHint: 'DSH 在一步失败后重试这个 provider 的次数，宿主默认 5。0 = 无限重试：一直重试到成功或本轮被取消，不再按可重试错误码筛选。宿主按 provider 捕获这份策略，所以所有虚拟模型共用同一个值，保存后对之后发起的请求生效；档位里的「全链重试轮数」是 AutoRouter 自己走完整条链后再来一遍，与这里独立。',
       cooldown: '失败冷却（分钟）',
       maxCooldown: '最长冷静期（分钟，0 不设上限）',
       probeWhenCooled: '全部冷却时继续试探',
@@ -317,6 +321,10 @@ window.__ModuleLoader__.load({
       stickinessTtl: 'Stickiness TTL (min)',
       maxSwitches: 'Max switches per step',
       chainPasses: 'Chain retries per step (1 = single pass)',
+      hostRetry: 'Host retries (DSH)',
+      hostRetryScope: 'shared by all virtual models',
+      hostRetryCount: 'Max retries',
+      hostRetryHint: 'How many times DSH retries this provider after a failed step; the host default is 5. 0 = retry forever: no cap and no retryable-code filter, until the request succeeds or the turn is cancelled. The host captures this policy per provider, which is why every virtual model shares one value; it applies to requests started after you save. A profile’s “chain retries per step” is separate: it walks AutoRouter’s own chain again after a full pass.',
       cooldown: 'Cooldown after failure (min)',
       maxCooldown: 'Max cooldown (min, 0 = no cap)',
       probeWhenCooled: 'Probe cooling routes',
@@ -838,6 +846,47 @@ window.__ModuleLoader__.load({
             : h('span', { className: 'ar-section-actions', onClick: (event) => event.stopPropagation() }, actions),
         ),
         open === false ? null : h('div', { className: 'ar-section-body' }, children),
+      )
+    }
+
+    /**
+     * Page-level, next to the profile cards: the retry count belongs to the
+     * host's provider policy, not to a profile, so it deliberately has no
+     * chevron and no per-profile copy. It renders only on the chain tab where
+     * the operator is already thinking about how failed steps move on.
+     */
+    function RetryCard({ t, retry, onChange }) {
+      const value = retry ?? {}
+      return h(
+        'div',
+        { className: 'ar-card' },
+        h(
+          'div',
+          { className: 'ar-card-head', style: { cursor: 'default' } },
+          h('span', { className: 'ar-card-title' }, t('hostRetry')),
+          h('span', { className: 'ar-muted' }, t('hostRetryScope')),
+        ),
+        h(
+          'div',
+          { className: 'ar-card-body' },
+          h('div', { className: 'ar-hint' }, t('hostRetryHint')),
+          h(
+            'div',
+            { className: 'ar-grid' },
+            h(
+              Field,
+              { label: t('hostRetryCount') },
+              h('input', {
+                className: 'ar-input num',
+                type: 'number',
+                min: 0,
+                max: 100,
+                value: value.maxRetries ?? 5,
+                onChange: (event) => onChange(Math.min(100, Math.max(0, Math.round(num(event.target.value, 5))))),
+              }),
+            ),
+          ),
+        ),
       )
     }
 
@@ -1910,6 +1959,14 @@ window.__ModuleLoader__.load({
                   ),
                 ),
               ),
+              h(RetryCard, {
+                t,
+                retry: draft.retry,
+                onChange: (maxRetries) =>
+                  editDraft((next) => {
+                    next.retry = { ...(next.retry ?? {}), maxRetries }
+                  }),
+              }),
               profiles.length === 0
                 ? h('div', { className: 'ar-empty' }, h('div', { className: 'ar-hint' }, t('noProfiles')))
                 : null,

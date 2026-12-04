@@ -33,7 +33,7 @@ test('normalizeConfig fills defaults and bounds numbers', () => {
   const config = normalizeConfig({})
   assert.equal(config.enabled, true)
   const profile = normalizeConfig({
-    profiles: [{ id: 'auto', name: 'Auto', chain: [{ provider: 'opendesign', model: 'deepseek-v4.1-flash-eco' }] }],
+    profiles: [{ id: 'auto', name: 'Auto', chain: [{ provider: 'provider1', model: 'deepseek-v4.1-flash-eco' }] }],
   }).profiles[0]
   assert.equal(profile.id, 'auto')
   assert.equal(profile.name, 'Auto')
@@ -50,6 +50,17 @@ test('normalizeConfig fills defaults and bounds numbers', () => {
   assert.equal(bounded.policy.cooldownMs, 0)
   assert.equal(bounded.policy.stickinessTtlMs, 60_000)
   assert.equal(bounded.policy.defaultContextWindow, 8_000)
+})
+
+test('retry.maxRetries defaults to the host value and stays within the host bounds', () => {
+  assert.equal(normalizeConfig({}).retry.maxRetries, 5, 'omitting it keeps the host default of five retries')
+  assert.equal(normalizeConfig({ retry: {} }).retry.maxRetries, 5)
+  assert.equal(normalizeConfig({ retry: { maxRetries: '0' } }).retry.maxRetries, 0, '0 is valid and means unlimited retries')
+  assert.equal(normalizeConfig({ retry: { maxRetries: -3 } }).retry.maxRetries, 0, 'a negative count is clamped to zero')
+  assert.equal(normalizeConfig({ retry: { maxRetries: 999 } }).retry.maxRetries, 100)
+  assert.equal(normalizeConfig({ retry: { maxRetries: 2.9 } }).retry.maxRetries, 2, 'a retry count is a whole number')
+  assert.equal(normalizeConfig({ retry: { maxRetries: 'nope' } }).retry.maxRetries, 5)
+  assert.equal(normalizeConfig({ retry: { mode: 'always' } }).retry.maxRetries, 5, 'the mode belongs to the host, not this config')
 })
 
 test('chainPasses is clamped to at least one pass', () => {

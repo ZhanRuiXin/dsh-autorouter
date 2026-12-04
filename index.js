@@ -42,6 +42,7 @@ export const Config = z.object({
   enabled: z.boolean().default(true),
   debug: z.boolean().default(false),
   profiles: z.array(z.any()).default([]),
+  retry: z.any(),
   gateway: z.any(),
   service: z.any(),
 }).extra('volatile', true)
@@ -56,6 +57,8 @@ export function apply(ctx, config = DEFAULT_CONFIG) {
   let settings
   let handle
   let registered = false
+  /** Policy signature captured by the last successful registration. */
+  let capturedRetry
   let cache
   /**
    * What this plugin last wrote, kept until the host document reports it back.
@@ -113,6 +116,35 @@ export function apply(ctx, config = DEFAULT_CONFIG) {
     invalidate()
   }
 
+  function retrySignature() {
+    const retry = getConfig()?.retry
+    return JSON.stringify({ maxRetries: retry?.maxRetries })
+  }
+
+  /**
+   * DSH snapshots `providerRetryPolicy` when the adapter registers, so a saved
+   * count only reaches the next request after the routes are prepared again.
+   * `handle.replace` re-applies this same adapter over the same provider ids,
+   * which is the supported way to recapture a policy without unregistering.
+   */
+  function recaptureRetry() {
+    const next = retrySignature()
+    if (next === capturedRetry) return
+    try {
+      if (typeof handle?.replace === 'function') {
+        handle.replace([PROVIDER_ID])
+      } else {
+        // Older host without `replace`: drop the registration and redo it.
+        handle?.()
+        handle = llm.registerAdapter([PROVIDER_ID], adapter)
+      }
+      capturedRetry = next
+      logger.debug(`llm-autorouter: retry policy re-captured as ${next}`)
+    } catch (error) {
+      logger.warn(`llm-autorouter: could not re-capture the retry policy: ${error.message}`)
+    }
+  }
+
   function reconcile() {
     if (llm === undefined) return
     const enabled = getConfig().enabled !== false
@@ -120,6 +152,7 @@ export function apply(ctx, config = DEFAULT_CONFIG) {
       try {
         handle = llm.registerAdapter([PROVIDER_ID], adapter)
         registered = true
+        capturedRetry = retrySignature()
         logger.info(`llm-autorouter: provider "${PROVIDER_ID}" registered (${PROVIDER_ID}/<profile>)`)
       } catch (error) {
         if (error?.code === 'DUPLICATE_ADAPTER') {
@@ -136,8 +169,10 @@ export function apply(ctx, config = DEFAULT_CONFIG) {
       }
       handle = undefined
       registered = false
+      capturedRetry = undefined
       logger.info(`llm-autorouter: provider "${PROVIDER_ID}" unregistered (disabled in settings)`)
     }
+    if (registered) recaptureRetry()
   }
 
   function getSelection() {
@@ -181,6 +216,7 @@ export function apply(ctx, config = DEFAULT_CONFIG) {
       }
       handle = undefined
       registered = false
+      capturedRetry = undefined
       llm = undefined
     }
   })
@@ -216,7 +252,18 @@ export function apply(ctx, config = DEFAULT_CONFIG) {
       getLlm,
       getState,
       getSelection,
-      onConfigSaved: invalidate,
+      onConfigSaved: () => {
+        invalidate()
+        // Reconcile before the settings document reports back: `remember` still
+        // holds the saved value, so a new retry count is recaptured right away.
+        // A provider re-registration failure must not turn a written save into
+        // an error response; the document event will retry the same reconcile.
+        try {
+          reconcile()
+        } catch (error) {
+          logger.warn(`llm-autorouter: reconcile after save failed: ${error.message}`)
+        }
+      },
       onConfigWritten: remember,
       logger,
     }),

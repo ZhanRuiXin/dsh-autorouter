@@ -5,9 +5,10 @@
  * working without an HTTP translation layer.
  */
 
-import { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, LlmError, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 
 import {
+  DEFAULT_RETRY,
   PROVIDER_NAME,
   enabledEntries,
   resolveProfile,
@@ -32,8 +33,24 @@ export class AutoRouterAdapter extends LlmAdapter {
     return { id: provider, name: PROVIDER_NAME }
   }
 
-  providerRetryPolicy() {
-    return undefined
+  /**
+   * DSH captures this policy once per provider at registration and the retry
+   * plugin keys its state by the policy, so the count is plugin-wide: every
+   * virtual model shares it. The other fields (retryable codes, backoff) are
+   * left to the host resolver's defaults instead of copied here.
+   *
+   * A count of `0` means "retry forever", which the host models as its
+   * `always` policy: no cap and no retryable-code filter.
+   */
+  providerRetryPolicy(provider) {
+    const retry = this.deps.getConfig()?.retry ?? DEFAULT_RETRY
+    const policy = retry.maxRetries === 0
+      ? { mode: 'always' }
+      : { mode: 'normal', maxRetries: retry.maxRetries }
+    return resolveRetryPolicy(
+      policy,
+      `llm-autorouter: provider "${provider}" retryPolicy`,
+    )
   }
 
   async infoOf(provider, model, signal) {

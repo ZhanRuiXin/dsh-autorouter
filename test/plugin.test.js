@@ -25,8 +25,8 @@ const FIXTURE_PROFILE = {
   name: 'Auto',
   enabled: true,
   chain: [
-    { id: 'opendesign-flash-eco', provider: 'opendesign', model: 'deepseek-v4.1-flash-eco', cooldownMs: 300_000, effortMap: {} },
-    { id: 'commandcode-flash', provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', cooldownMs: 300_000, effortMap: {} },
+    { id: 'provider1-flash-eco', provider: 'provider1', model: 'deepseek-v4.1-flash-eco', cooldownMs: 300_000, effortMap: {} },
+    { id: 'provider2-flash', provider: 'provider2', model: 'deepseek/deepseek-v4.1-flash', cooldownMs: 300_000, effortMap: {} },
     { id: 'deepseek-account-flash', provider: 'deepseek-account', model: 'deepseek-flash', cooldownMs: 300_000, effortMap: {} },
   ],
 }
@@ -35,6 +35,7 @@ function makeHarness() {
   const provided = {}
   const routes = new Map()
   const adapters = []
+  const replaces = []
   const saved = []
   const effects = []
   const listeners = new Map()
@@ -109,15 +110,32 @@ function makeHarness() {
       })()
     },
     registerAdapter(providers, adapter) {
-      adapters.push({ providers, adapter })
-      return () => {}
+      const entry = { providers: [...providers], adapter }
+      // The host snapshots the policy inside `prepareRoutes`, once per
+      // registration and again on `replace`; mirror that timing so a test can
+      // tell which policy the next request would see.
+      entry.policy = adapter.providerRetryPolicy(providers[0])
+      adapters.push(entry)
+      const dispose = () => {
+        entry.live = false
+        const index = adapters.indexOf(entry)
+        if (index >= 0) adapters.splice(index, 1)
+      }
+      dispose.replace = (nextProviders) => {
+        if (entry.live === false) throw new Error('registration is disposed')
+        entry.providers = [...nextProviders]
+        entry.policy = adapter.providerRetryPolicy(nextProviders[0])
+        replaces.push({ providers: [...nextProviders], maxRetries: entry.policy.maxRetries })
+      }
+      entry.live = true
+      return dispose
     },
     listProviders: () => [
-      { id: 'opendesign', name: 'OpenDesign' },
-      { id: 'commandcode', displayName: 'CommandCode' },
+      { id: 'provider1', name: 'Provider 1' },
+      { id: 'provider2', displayName: 'Provider 2' },
     ],
     async listModels(provider) {
-      return provider === 'opendesign'
+      return provider === 'provider1'
         ? [{ id: 'deepseek-v4.1-flash-eco', name: 'Flash Eco' }]
         : [{ id: 'deepseek/deepseek-v4.1-flash', name: 'Flash' }]
     },
@@ -180,7 +198,7 @@ function makeHarness() {
     },
   }
 
-  return { ctx, provided, routes, adapters, saved, effects, listeners, lag: harness.lag,
+  return { ctx, provided, routes, adapters, replaces, saved, effects, listeners, lag: harness.lag,
     failStream(active) {
       failing = active
     },
@@ -299,6 +317,42 @@ test('apply registers one provider, one default virtual model and seven routes',
   for (const route of harness.routes.values()) assert.equal(route.auth, 'required')
 })
 
+test('a saved retry count is recaptured by the host registration', async () => {
+  const harness = makeHarness()
+  plugin.apply(harness.ctx, {})
+
+  const policy = harness.adapters[0].policy
+  assert.equal(policy.mode, 'normal')
+  assert.equal(policy.maxRetries, 5, 'omitting the count uses the host default of five retries')
+  assert.ok(policy.retryableCodes.includes('RATE_LIMIT'), 'the host keeps its own retryable set')
+  assert.equal(harness.replaces.length, 0, 'the boot registration already captured the boot value')
+
+  const state = await call(harness, '/api/autorouter/state')
+  const value = { ...state.body.config, retry: { maxRetries: 2 } }
+  const saved = await call(harness, '/api/autorouter/config', {
+    method: 'PUT',
+    body: { value, revision: state.body.revision },
+  })
+  assert.equal(saved.status, 200)
+  assert.equal(harness.replaces.length, 1, 'the save re-prepares the provider routes')
+  assert.deepEqual(harness.replaces[0].providers, [PROVIDER_ID], 'the same provider is re-prepared, nothing is unregistered')
+  assert.equal(harness.adapters[0].policy.maxRetries, 2, 'the next request sees the saved count')
+
+  const zero = await call(harness, '/api/autorouter/config', {
+    method: 'PUT',
+    body: { value: { ...value, retry: { maxRetries: 0 } }, revision: harness.revision },
+  })
+  assert.equal(zero.status, 200)
+  assert.equal(harness.replaces.length, 2)
+  assert.equal(harness.adapters[0].policy.mode, 'always', '0 becomes the host policy for unlimited retries')
+  assert.equal('maxRetries' in harness.adapters[0].policy, false, 'the always policy has no retry cap')
+
+  // The document event arrives after the write and must not capture again:
+  // the policy it reports is already the one the registration holds.
+  harness.listeners.get('settings/document-updated')(ENTRY_ID)
+  assert.equal(harness.replaces.length, 2, 'a redundant event leaves the registration alone')
+})
+
 test('state and config handlers are well formed, and a stale revision is refused', async () => {
   const harness = makeHarness()
   plugin.apply(harness.ctx, {})
@@ -319,6 +373,7 @@ test('state and config handlers are well formed, and a stale revision is refused
     'the page seeds a new profile from the host defaults',
   )
   assert.deepEqual(state.body.defaults.policy.triggerStatuses, [401, 402, 403, 408, 409, 425, 429, 500, 502, 503, 504, 529])
+  assert.equal(state.body.defaults.retry.maxRetries, 5, 'the page seeds a new retry field from the host default')
 
   const stale = await call(harness, '/api/autorouter/config', {
     method: 'PUT',
@@ -377,7 +432,7 @@ test('a fallback onto a model without reasoning keeps the request alive', async 
             id: 'auto',
             name: 'Auto',
             chain: [
-              { provider: 'opendesign', model: 'deepseek-v4.1-flash-eco' },
+              { provider: 'provider1', model: 'deepseek-v4.1-flash-eco' },
               { provider: 'deepseek-account', model: 'deepseek-flash' },
             ],
             policy: { cooldownMs: 60_000, maxSwitches: 4 },
@@ -387,7 +442,7 @@ test('a fallback onto a model without reasoning keeps the request alive', async 
     },
   })
   assert.equal(put.status, 200)
-  harness.failProvider('opendesign')
+  harness.failProvider('provider1')
 
   const chunks = []
   for await (const chunk of harness.adapters[0].adapter.stream({
@@ -417,7 +472,7 @@ test('a try request streams through the router and reports the route that served
   assert.equal(result.body.ok, true, JSON.stringify(result.body))
   assert.equal(result.body.reason, 'stop')
   assert.equal(result.body.profile, 'auto')
-  assert.equal(result.body.route, 'opendesign/deepseek-v4.1-flash-eco')
+  assert.equal(result.body.route, 'provider1/deepseek-v4.1-flash-eco')
   assert.equal(result.body.text, 'ok')
 })
 
@@ -438,12 +493,12 @@ test('catalog, probe and cooldown answer from the live llm runtime', async () =>
 
   const catalog = await call(harness, '/api/autorouter/catalog')
   assert.equal(catalog.status, 200)
-  assert.deepEqual(catalog.body.providers.map((provider) => provider.id), ['opendesign', 'commandcode'])
+  assert.deepEqual(catalog.body.providers.map((provider) => provider.id), ['provider1', 'provider2'])
   assert.deepEqual(catalog.body.providers[1].models.map((model) => model.id), ['deepseek/deepseek-v4.1-flash'])
 
   const probe = await call(harness, '/api/autorouter/probe', {
     method: 'POST',
-    body: { provider: 'opendesign', model: 'deepseek-v4.1-flash-eco' },
+    body: { provider: 'provider1', model: 'deepseek-v4.1-flash-eco' },
   })
   assert.equal(probe.status, 200)
   assert.equal(probe.body.ok, true)
@@ -451,7 +506,7 @@ test('catalog, probe and cooldown answer from the live llm runtime', async () =>
 
   const missing = await call(harness, '/api/autorouter/probe', {
     method: 'POST',
-    body: { provider: 'opendesign', model: 'nope' },
+    body: { provider: 'provider1', model: 'nope' },
   })
   assert.equal(missing.body.ok, false)
   assert.equal(missing.body.found, false)

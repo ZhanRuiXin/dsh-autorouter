@@ -28,6 +28,7 @@ function createElement(type, props, ...children) {
 
 const CONFIG = {
   enabled: true,
+  retry: { maxRetries: 5 },
   profiles: [
     {
       id: 'auto',
@@ -36,11 +37,11 @@ const CONFIG = {
       aliases: ['default'],
       chain: [
         {
-          id: 'opendesign-flash-eco',
+          id: 'provider1-flash-eco',
           enabled: true,
-          provider: 'opendesign',
+          provider: 'provider1',
           model: 'deepseek-v4.1-flash-eco',
-          label: 'OpenDesign · Flash Eco',
+          label: 'Provider 1 · Flash Eco',
           cooldownMs: 300000,
           effortMap: {},
         },
@@ -85,11 +86,11 @@ const STATUS = {
   routes: [
     {
       profileId: 'auto',
-      entryId: 'opendesign-flash-eco',
-      key: 'opendesign/deepseek-v4.1-flash-eco',
-      provider: 'opendesign',
+      entryId: 'provider1-flash-eco',
+      key: 'provider1/deepseek-v4.1-flash-eco',
+      provider: 'provider1',
       model: 'deepseek-v4.1-flash-eco',
-      label: 'OpenDesign · Flash Eco',
+      label: 'Provider 1 · Flash Eco',
       enabled: true,
       failures: 0,
     },
@@ -105,15 +106,15 @@ const STATUS = {
       failures: 2,
     },
   ],
-  stats: { attempts: 5, successes: 3, failures: 1, switches: 1, lastRoute: 'opendesign/deepseek-v4.1-flash-eco' },
-  sessions: [{ sessionId: 'abcdef123456', profileId: 'auto', key: 'opendesign/deepseek-v4.1-flash-eco', ageMs: 9000 }],
+  stats: { attempts: 5, successes: 3, failures: 1, switches: 1, lastRoute: 'provider1/deepseek-v4.1-flash-eco' },
+  sessions: [{ sessionId: 'abcdef123456', profileId: 'auto', key: 'provider1/deepseek-v4.1-flash-eco', ageMs: 9000 }],
 }
 
 const CATALOG = {
   providers: [
     {
-      id: 'opendesign',
-      name: 'OpenDesign',
+      id: 'provider1',
+      name: 'Provider 1',
       models: [{ id: 'deepseek-v4.1-flash-eco', name: 'Flash Eco' }],
     },
     { id: 'deepseek-account', name: 'DeepSeek', models: [{ id: 'deepseek-flash', name: 'Flash' }] },
@@ -490,17 +491,18 @@ test('the routes tab renders one card per profile, without the status card', () 
   const { tree } = renderPage(setupResult)
 
   const cards = findAll(tree, hasClass('ar-card'))
-  assert.equal(cards.length, 1, 'the live status moved off this tab, so one profile means one card')
-  // One chevron on the card head, one on the policy section inside it.
-  assert.equal(findAll(tree, hasClass('ar-chevron')).length, 2, 'the card and its policy section both collapse')
-  assert.equal(findAll(tree, hasClass('ar-card-body')).length, 1, 'an open card exposes its body')
+  assert.equal(cards.length, 2, 'one host-retry card above one profile, and the status card stays off this tab')
+  const retryCard = cards.find((node) => text(node).startsWith('hostRetry'))
+  assert.ok(retryCard, 'the page-level retry card renders before the profile')
+  assert.equal(findAll(tree, hasClass('ar-chevron')).length, 2, 'the retry card does not collapse; the profile card and its policy section do')
+  assert.equal(findAll(tree, hasClass('ar-card-body')).length, 2, 'both always-open bodies are exposed')
 
   assert.equal(findAll(tree, (node) => node.type === 'table').length, 0, 'no live route table on the chain tab')
   assert.equal(findAll(tree, (node) => node.type === 'th').length, 0)
 
   const entryRows = findAll(tree, hasClassList(['ar-entry']))
   assert.equal(entryRows.length, 2)
-  assert.ok(text(tree).includes('OpenDesign'), 'the chain renders its routes')
+  assert.ok(text(tree).includes('Provider 1'), 'the chain renders its routes')
 
   // The head is text only: nothing in it selects a profile any more, because
   // the policy and the windows moved into the card itself.
@@ -515,6 +517,30 @@ test('the routes tab renders one card per profile, without the status card', () 
     1,
     'a route row still carries exactly its own checkbox',
   )
+})
+
+test('the host retry card edits one count shared by every profile', () => {
+  const setupResult = setup()
+  const { tree, scenario } = renderPage(setupResult)
+
+  const card = findAll(tree, hasClass('ar-card')).find((node) => text(node).includes('hostRetry'))
+  assert.ok(card, 'the chain tab carries a page-level retry card above the profiles')
+  assert.ok(text(card).includes('hostRetryScope'), 'the card says the value is shared, not per profile')
+  assert.ok(text(card).includes('hostRetryHint'), 'the card explains what the host retry is')
+
+  const input = findAll(card, (node) => node.type === 'input')[0]
+  assert.equal(input.props.type, 'number')
+  assert.equal(input.props.min, 0, '0 is a valid count: the host retries forever')
+  assert.equal(input.props.value, 5, 'the saved count is what the page shows')
+
+  input.props.onChange({ target: { value: '2' } })
+  const next = scenario[3].sets[0](structuredClone(CONFIG))
+  assert.equal(next.retry.maxRetries, 2)
+  assert.deepEqual(next.profiles, CONFIG.profiles, 'editing the count must not touch a profile')
+
+  input.props.onChange({ target: { value: '999' } })
+  const clamped = scenario[3].sets[1](structuredClone(CONFIG))
+  assert.equal(clamped.retry.maxRetries, 100, 'the form bounds the count the host would clamp anyway')
 })
 
 test('a profile can be copied, and the copy marks its id and name', () => {
@@ -616,7 +642,8 @@ test('a fresh install explains the empty page instead of showing nothing', () =>
   const setupResult = setup()
   const { tree } = renderPage(setupResult, { config: { enabled: true, profiles: [], gateway: {}, service: {} } })
 
-  assert.equal(findAll(tree, hasClass('ar-card')).length, 0, 'no profile means no card')
+  assert.equal(findAll(tree, hasClass('ar-card')).length, 1, 'the host-retry card outlives the profiles it applies to')
+  assert.ok(text(tree).includes('hostRetry'), 'the retry count is still editable')
   assert.equal(findAll(tree, hasClass('ar-empty')).length, 1, 'the page says what to do next')
   assert.ok(text(tree).includes('noProfiles'))
   const labels = findAll(tree, (node) => node.type === 'button').map(text)
@@ -716,7 +743,9 @@ test('the time windows and the policy live inside the profile card', () => {
   const setupResult = setup()
   const { tree } = renderPage(setupResult)
 
-  const card = findAll(tree, hasClassList(['ar-card']))[0]
+  const card = findAll(tree, hasClassList(['ar-card'])).find(
+    (node) => findAll(node, hasClass('ar-order-tabs')).length > 0,
+  )
   assert.ok(card, 'the profile card renders')
 
   const inputs = findAll(card, (node) => node.type === 'input')
@@ -768,7 +797,10 @@ test('a time window is edited as a complete fallback chain of its own', () => {
   setupResult.react.override('ProfileCard', ['w'])
   const { tree } = renderPage(setupResult)
 
-  const card = findAll(tree, hasClassList(['ar-card']))[0]
+  const card = findAll(tree, hasClassList(['ar-card'])).find(
+    (node) => findAll(node, hasClass('ar-order-tabs')).length > 0,
+  )
+  assert.ok(card, 'the profile card renders')
   const tabs = findAll(findAll(card, hasClass('ar-order-tabs'))[0], (node) => node.type === 'button')
   assert.ok(hasClass('primary')(tabs[1]), 'the selected window owns the chain editor')
 
@@ -777,7 +809,7 @@ test('a time window is edited as a complete fallback chain of its own', () => {
   assert.equal(rows.length, 2)
   const providerOf = (row) => findAll(row, (node) => node.type === 'select')[0]?.props.value
   assert.equal(providerOf(rows[0]), 'deepseek-account', 'the window order leads the rows')
-  assert.equal(providerOf(rows[1]), 'opendesign')
+  assert.equal(providerOf(rows[1]), 'provider1')
   assert.ok(text(card).includes('orderTabHint'), 'the page says which order is being edited')
 })
 
@@ -862,7 +894,7 @@ test('a rejected catalog leaves the profile cards usable, with only a local noti
   assert.ok(scenario[8].value.startsWith('catalog'), 'the failure is kept as a catalog-local message')
 
   const page = renderWithScenario(setupResult, scenario)
-  assert.equal(findAll(page.tree, hasClass('ar-card')).length, 1, 'the profile card still renders')
+  assert.equal(findAll(page.tree, hasClass('ar-card')).length, 2, 'the retry card and the profile card still render')
   assert.equal(findAll(page.tree, hasClassList(['ar-entry'])).length, 2, 'the chain is still editable')
   assert.ok(text(page.tree).includes('catalogFailed'), 'the page says the catalog is what failed')
   assert.equal(findAll(page.tree, (node) => node.type === 'button' && text(node) === 'retry').length, 0, 'no whole-page retry state')
